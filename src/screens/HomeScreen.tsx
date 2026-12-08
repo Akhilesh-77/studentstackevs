@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { DashboardSummary, Listing, NavigationTarget, User } from '../types';
 import { apiFetch } from '../lib/api';
-import { ListingCard, SafeImage, SkeletonCard } from '../components/BrandUI';
+import { ListingCard, SafeImage, SkeletonCard, StudentStackLogo } from '../components/BrandUI';
 
 const HERO_IMG = '/src/assets/images/hero_campus_resources_1796746456320.jpg';
 
@@ -109,10 +109,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-center">
           <div className="lg:col-span-7 space-y-5">
             <div>
-              <p className="font-mono text-xs font-bold uppercase tracking-wider text-[#151515]/75">
-                Welcome, {user.fullName} · Share More. Waste Less.
-              </p>
-              <h1 className="font-display font-extrabold text-3xl sm:text-5xl leading-[1.04] tracking-tight text-[#151515] mt-2">
+              <div className="flex items-center gap-3">
+                <StudentStackLogo compact size="md" />
+                <p className="font-mono text-xs font-bold uppercase tracking-wider text-[#151515]/80">
+                  Welcome, {user.fullName} · Share More. Waste Less.
+                </p>
+              </div>
+              <h1 className="font-display font-extrabold text-3xl sm:text-5xl leading-[1.04] tracking-tight text-[#151515] mt-3">
                 Your Campus. Your Resources.
               </h1>
               <p className="text-base sm:text-lg font-semibold text-[#151515]/85 mt-3">

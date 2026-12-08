@@ -49,20 +49,40 @@ export const ExchangeBadge: React.FC<{ type: ExchangeType; compact?: boolean }> 
   );
 };
 
-export const StudentStackLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
-  <div className="inline-flex items-center gap-2.5 shrink-0 select-none">
-    <div className="w-10 h-10 rounded-xl bg-[#FFE500] border-2 border-[#151515] shadow-[3px_3px_0px_#151515] flex flex-col items-center justify-center gap-[3px] p-1.5">
-      <span className="w-full h-[5px] rounded-full bg-white border border-[#151515]" />
-      <span className="w-5/6 h-[5px] rounded-full bg-[#FF438F] border border-[#151515] self-start" />
-      <span className="w-full h-[5px] rounded-full bg-[#36DDA5] border border-[#151515]" />
+export const OFFICIAL_LOGO_URL = '/student-stack-logo.jpg';
+export const OFFICIAL_LOGO_FALLBACK =
+  'https://ik.imagekit.io/tpnulqz2ai/e3517460-49c3-4ce7-85e1-ba5afa1bef1c.jpg';
+
+export const StudentStackLogo: React.FC<{ compact?: boolean; size?: 'sm' | 'md' | 'lg' }> = ({
+  compact = false,
+  size = 'md',
+}) => {
+  const [src, setSrc] = useState(OFFICIAL_LOGO_URL);
+  const boxSize =
+    size === 'sm' ? 'w-8 h-8 rounded-lg' : size === 'lg' ? 'w-14 h-14 rounded-2xl' : 'w-11 h-11 rounded-xl';
+  return (
+    <div className="inline-flex items-center gap-2.5 shrink-0 select-none">
+      <div
+        className={`${boxSize} bg-[#0b0a18] border-2 border-[#151515] shadow-[3px_3px_0px_#151515] overflow-hidden shrink-0 flex items-center justify-center`}
+      >
+        <img
+          src={src}
+          alt="Student Stack official logo"
+          referrerPolicy="no-referrer"
+          onError={() => {
+            if (src !== OFFICIAL_LOGO_FALLBACK) setSrc(OFFICIAL_LOGO_FALLBACK);
+          }}
+          className="w-full h-full object-contain"
+        />
+      </div>
+      {!compact && (
+        <span className="font-display font-extrabold text-xl tracking-tight text-[#151515] whitespace-nowrap">
+          Student Stack
+        </span>
+      )}
     </div>
-    {!compact && (
-      <span className="font-display font-extrabold text-xl tracking-tight text-[#151515] whitespace-nowrap">
-        Student Stack
-      </span>
-    )}
-  </div>
-);
+  );
+};
 
 export const SafeImage: React.FC<{
   src?: string | null;
@@ -309,7 +329,7 @@ export const OfflineBanner: React.FC<{ onOpenOfflineScreen: () => void }> = ({
     <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md bg-[#FF438F] text-white border-2 border-[#151515] shadow-[4px_4px_0px_#151515] rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
       <div className="flex items-center gap-2 text-xs font-bold">
         <WifiOff className="w-4 h-4 shrink-0" />
-        <span>You are offline. Cached views remain available.</span>
+        <span>Offline mode · All local data remains available on this device.</span>
       </div>
       <button
         type="button"

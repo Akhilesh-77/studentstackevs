@@ -237,9 +237,17 @@ export const AppShell: React.FC<AppShellProps> = ({
               <Menu className="w-5 h-5 stroke-[2.5]" />
             </button>
           )}
-          <span className="font-display font-extrabold text-lg tracking-tight truncate">
-            {SCREEN_TITLES[activeScreen] || 'Student Stack'}
-          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate({ screen: 'home' })}
+            aria-label="Student Stack Home"
+            className="flex items-center gap-2 min-w-0 text-left"
+          >
+            <StudentStackLogo compact size="sm" />
+            <span className="font-display font-extrabold text-lg tracking-tight truncate">
+              {SCREEN_TITLES[activeScreen] || 'Student Stack'}
+            </span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">

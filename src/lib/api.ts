@@ -1,12 +1,20 @@
-// Centralized API helper using in-memory Bearer token + HttpOnly cookie fallback
-let memoryToken: string | null = null;
+import {
+  dispatchLocalRequest,
+  getPersistedSessionToken,
+  LocalDbError,
+  processLocalImageUploads,
+  setPersistedSessionToken,
+} from './localDb';
+
+let memoryToken: string | null = getPersistedSessionToken();
 
 export function setAuthToken(token: string | null): void {
   memoryToken = token;
+  setPersistedSessionToken(token);
 }
 
 export function getAuthToken(): string | null {
-  return memoryToken;
+  return memoryToken || getPersistedSessionToken();
 }
 
 export class ApiError extends Error {
@@ -17,51 +25,34 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Routes all application requests directly to the on-device persistent local
+ * database (IndexedDB + localStorage) — zero remote API calls and zero 404s.
+ */
 export async function apiFetch<T = any>(
   url: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const headers = new Headers(options.headers || {});
-  headers.set('X-Requested-With', 'StudentStack');
-  if (memoryToken) {
-    headers.set('Authorization', `Bearer ${memoryToken}`);
-  }
-  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-
-  let response: Response;
   try {
-    response = await fetch(url, {
-      ...options,
-      headers,
-      credentials: 'include',
+    return await dispatchLocalRequest<T>(url, {
+      method: options.method || 'GET',
+      body: options.body,
+      token: getAuthToken(),
     });
-  } catch {
-    throw new ApiError('Network unavailable. Check your internet connection and retry.', 0);
+  } catch (err: any) {
+    if (err instanceof LocalDbError) {
+      throw new ApiError(err.message, err.status);
+    }
+    throw new ApiError(err?.message || 'Local storage operation failed.', 500);
   }
-
-  const contentType = response.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await response.json() : null;
-
-  if (!response.ok) {
-    const msg = data?.error || `Request failed (${response.status})`;
-    throw new ApiError(msg, response.status);
-  }
-
-  return data as T;
 }
 
 export async function uploadImages(files: FileList | File[]): Promise<string[]> {
-  const formData = new FormData();
-  Array.from(files).forEach((file) => {
-    formData.append('images', file);
-  });
-  const res = await apiFetch<{ urls: string[] }>('/api/uploads', {
-    method: 'POST',
-    body: formData,
-  });
-  return res.urls;
+  try {
+    return await processLocalImageUploads(files);
+  } catch (err: any) {
+    throw new ApiError(err?.message || 'Image upload failed.', err?.status || 400);
+  }
 }
 
 export function formatINR(amount: number): string {

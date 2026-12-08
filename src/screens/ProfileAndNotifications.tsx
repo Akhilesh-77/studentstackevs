@@ -498,7 +498,7 @@ export const SettingsScreen: React.FC<{
       <div className="nb-card p-6 space-y-3">
         <h2 className="font-display font-extrabold text-xl flex items-center gap-2">
           <Shield className="w-5 h-5 text-[#36DDA5]" />
-          Signed-In Demonstration Account
+          Signed-In Local Account
         </h2>
         <div className="text-sm space-y-1 font-medium">
           <div>
@@ -508,15 +508,16 @@ export const SettingsScreen: React.FC<{
             <strong>College Email:</strong> <span className="font-mono">{user.email}</span>
           </div>
           <div>
-            <strong>Role (from server DB):</strong> {user.role}
+            <strong>Role (from local DB):</strong> {user.role}
           </div>
           <div>
             <strong>Department:</strong> {user.branch} ({user.academicYear})
           </div>
         </div>
         <p className="text-xs text-[#55524B] pt-2 border-t border-[#151515]/10">
-          Note: Shared demonstration accounts are configured strictly for college project evaluation
-          and are not intended for public production authentication.
+          All accounts, listings, requests, saved items, and messages are stored persistently in
+          this device&apos;s local database (IndexedDB + localStorage backup) and remain available
+          after closing and reopening the app.
         </p>
         <div className="pt-2 flex flex-wrap gap-3">
           <button
@@ -553,19 +554,19 @@ export const OfflineErrorScreen: React.FC<{
       <div className="nb-card-lg bg-white p-8 text-center space-y-4">
         <div
           className={`w-16 h-16 rounded-2xl border-2 border-[#151515] shadow-[3px_3px_0px_#151515] mx-auto flex items-center justify-center ${
-            isOnline ? 'bg-[#36DDA5]' : 'bg-[#FF438F] text-white'
+            isOnline ? 'bg-[#36DDA5]' : 'bg-[#FFE500] text-[#151515]'
           }`}
         >
           {isOnline ? <Wifi className="w-8 h-8" /> : <WifiOff className="w-8 h-8" />}
         </div>
         <h1 className="font-display font-extrabold text-2xl">
-          {isOnline ? 'Connection Restored' : 'You Are Currently Offline'}
+          {isOnline ? 'Device Online · Local DB Active' : 'Offline Mode · Local DB Active'}
         </h1>
         <p className="text-sm font-medium text-[#4B4840] leading-relaxed">
           {errorMessage ||
             (isOnline
-              ? 'Your device is connected to the campus network and Student Stack backend.'
-              : 'No internet connection detected. Student Stack requires network access to sync live listings, requests, and messages.')}
+              ? 'Your device is online and all Student Stack accounts, listings, requests, and messages are saved locally on this device.'
+              : 'No internet connection detected, but Student Stack runs 100% locally on your device — you can still browse, register, post listings, send requests, and message offline.')}
         </p>
         <button
           type="button"
@@ -573,7 +574,7 @@ export const OfflineErrorScreen: React.FC<{
           className="nb-btn bg-[#FFE500] px-6 py-3 text-sm inline-flex items-center gap-2 min-h-[46px]"
         >
           <RefreshCw className="w-4 h-4" />
-          Retry & Return Home
+          Return to Dashboard
         </button>
       </div>
     </div>

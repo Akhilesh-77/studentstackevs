@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type {
   ChatMessage,
   DashboardSummary,
@@ -6,9 +6,15 @@ import type {
   ToastMessage,
   User,
 } from './types';
-import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
+import { apiFetch, setAuthToken } from './lib/api';
+import { subscribeLocalRealtime } from './lib/localDb';
 import { AppShell } from './components/AppShell';
-import { OfflineBanner, ToastContainer } from './components/BrandUI';
+import {
+  OFFICIAL_LOGO_FALLBACK,
+  OFFICIAL_LOGO_URL,
+  OfflineBanner,
+  ToastContainer,
+} from './components/BrandUI';
 import { LoginScreen, WelcomeScreen } from './screens/AuthScreens';
 import { HomeScreen } from './screens/HomeScreen';
 import { CategoriesScreen, ExploreScreen } from './screens/ExploreAndCategories';
@@ -46,8 +52,6 @@ export default function App() {
     message?: ChatMessage;
   } | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
-
   const addToast = useCallback((text: string, tone: 'success' | 'error' | 'info' = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
@@ -65,7 +69,7 @@ export default function App() {
     }
   }, []);
 
-  // Restore existing HttpOnly cookie session on initial load
+  // Restore existing local on-device session on initial load
   useEffect(() => {
     apiFetch<{ user: User; token?: string }>('/api/auth/me')
       .then((res) => {
@@ -79,60 +83,23 @@ export default function App() {
       .finally(() => setBooting(false));
   }, [refreshSummary]);
 
-  // Real-time WebSocket connection when authenticated
+  // Local real-time updates (same-tab & cross-tab via BroadcastChannel, no WebSocket needed)
   useEffect(() => {
-    if (!user) {
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
+    if (!user) return;
+    return subscribeLocalRealtime((data) => {
+      if (data.targetUserIds && !data.targetUserIds.includes(user.id)) {
+        return;
       }
-      return;
-    }
-
-    let cancelled = false;
-    let reconnectTimer: number | null = null;
-
-    const connect = () => {
-      if (cancelled) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthToken();
-      const wsUrl = `${protocol}//${window.location.host}/ws${
-        token ? `?token=${encodeURIComponent(token)}` : ''
-      }`;
-
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onmessage = (evt) => {
-        try {
-          const data = JSON.parse(evt.data);
-          if (data.type === 'message:new' || data.type === 'messages:read') {
-            setRealtimeEvent(data);
-            refreshSummary();
-          } else if (data.type === 'notification:new') {
-            refreshSummary();
-            if (data.notification?.title) {
-              addToast(`${data.notification.title}: ${data.notification.body}`, 'info');
-            }
-          }
-        } catch {
-          // Ignore invalid WS messages
+      if (data.type === 'message:new' || data.type === 'messages:read') {
+        setRealtimeEvent(data);
+        refreshSummary();
+      } else if (data.type === 'notification:new') {
+        refreshSummary();
+        if (data.notification?.title && data.notification.user_id === user.id) {
+          addToast(`${data.notification.title}: ${data.notification.body}`, 'info');
         }
-      };
-
-      ws.onclose = () => {
-        if (!cancelled) {
-          reconnectTimer = window.setTimeout(connect, 4000);
-        }
-      };
-    };
-
-    connect();
-    return () => {
-      cancelled = true;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (wsRef.current) wsRef.current.close();
-    };
+      }
+    });
   }, [user, addToast, refreshSummary]);
 
   // Android / Browser hardware Back button integration
@@ -165,11 +132,16 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleLoginSuccess = (loggedInUser: User, token: string) => {
+  const handleLoginSuccess = (loggedInUser: User, token: string, isNewRegistration = false) => {
     setAuthToken(token);
     setUser(loggedInUser);
     setNavStack([{ screen: 'home' }]);
-    addToast(`Welcome back, ${loggedInUser.fullName}!`, 'success');
+    addToast(
+      isNewRegistration
+        ? `Account created! Welcome to Student Stack, ${loggedInUser.fullName}!`
+        : `Welcome back, ${loggedInUser.fullName}!`,
+      'success'
+    );
     refreshSummary();
   };
 
@@ -204,10 +176,18 @@ export default function App() {
   if (booting) {
     return (
       <div className="min-h-screen bg-[#FFE500] flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 rounded-2xl bg-white border-[3px] border-[#151515] shadow-[5px_5px_0px_#151515] flex flex-col items-center justify-center gap-1.5 p-3 mb-4">
-          <span className="w-full h-2 rounded-full bg-[#FFE500] border border-[#151515]" />
-          <span className="w-4/5 h-2 rounded-full bg-[#FF438F] border border-[#151515] self-start" />
-          <span className="w-full h-2 rounded-full bg-[#36DDA5] border border-[#151515]" />
+        <div className="w-24 h-24 rounded-3xl bg-[#0b0a18] border-[3px] border-[#151515] shadow-[6px_6px_0px_#151515] overflow-hidden flex items-center justify-center mb-4">
+          <img
+            src={OFFICIAL_LOGO_URL}
+            alt="Student Stack official logo"
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              if (e.currentTarget.src !== OFFICIAL_LOGO_FALLBACK) {
+                e.currentTarget.src = OFFICIAL_LOGO_FALLBACK;
+              }
+            }}
+            className="w-full h-full object-contain"
+          />
         </div>
         <h1 className="font-display font-extrabold text-3xl text-[#151515]">Student Stack</h1>
         <p className="text-sm font-bold text-[#151515]/80 mt-1">Share More. Waste Less.</p>
