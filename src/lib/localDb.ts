@@ -45,6 +45,7 @@ interface ProfileRow {
   semester: number;
   bio: string;
   preferred_location: string;
+  upi_id?: string;
   verified_email: number;
   is_suspended: number;
   created_at: string;
@@ -115,6 +116,9 @@ interface RequestRow {
   status: RequestStatus;
   offered_listing_id?: number | null;
   offered_item_title?: string;
+  payment_method?: 'UPI' | 'CASH_OR_HANDOVER' | '';
+  upi_status?: 'NOT_STARTED' | 'INTENT_OPENED' | 'BUYER_MARKED_PAID' | 'SELLER_CONFIRMED' | '';
+  upi_reference_note?: string;
   created_at: string;
   updated_at: string;
 }
@@ -603,6 +607,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
       semester: 8,
       bio: 'Coordinator for RV Campus Resource Exchange and SDG 12 circular campus initiatives.',
       location: 'Admin Block — Room 104',
+      upiId: '',
     },
     {
       email: 'student1@rvc.edu.in',
@@ -614,6 +619,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
       semester: 5,
       bio: 'Embedded systems enthusiast sharing sensors, Arduino kits, and lab gear between semesters.',
       location: 'ECE Block Atrium',
+      upiId: 'aarav.sharma@okaxis',
     },
     {
       email: 'student2@rvc.edu.in',
@@ -625,6 +631,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
       semester: 4,
       bio: 'CS undergrad trading textbooks, calculators, and project accessories to cut campus waste.',
       location: 'Central Library Steps',
+      upiId: 'diya.kulkarni@okicici',
     },
     {
       email: 'student3@rvc.edu.in',
@@ -636,6 +643,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
       semester: 7,
       bio: 'Final-year EEE student passing down multimeters, soldering kits, and circuit textbooks.',
       location: 'EEE Workshop Corridor',
+      upiId: 'rohan.verma@ybl',
     },
   ];
 
@@ -654,6 +662,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
       semester: acc.semester,
       bio: acc.bio,
       preferred_location: acc.location,
+      upi_id: acc.upiId,
       verified_email: 1,
       is_suspended: 0,
       created_at: ts,
@@ -987,19 +996,37 @@ export async function getLocalDb(): Promise<LocalDatabaseSchema> {
   if (dbCache) return dbCache;
   if (!initPromise) {
     initPromise = (async () => {
+      const backfillDemoUpi = (db: LocalDatabaseSchema): boolean => {
+        const defaults: Record<string, string> = {
+          'student1@rvc.edu.in': 'aarav.sharma@okaxis',
+          'student2@rvc.edu.in': 'diya.kulkarni@okicici',
+          'student3@rvc.edu.in': 'rohan.verma@ybl',
+        };
+        let changed = false;
+        for (const p of db.profiles) {
+          if (p.upi_id === undefined && defaults[p.email.toLowerCase()]) {
+            p.upi_id = defaults[p.email.toLowerCase()];
+            changed = true;
+          }
+        }
+        return changed;
+      };
+
       // Never delete or overwrite existing user data — load existing state first
       const fromIdb = await readFromIndexedDb();
       if (fromIdb && Array.isArray(fromIdb.profiles) && fromIdb.profiles.length > 0) {
         const clean = ensureSchemaIntegrity(fromIdb);
         const upgraded = upgradeCatalogSeedNonDestructive(clean);
+        const upiFilled = backfillDemoUpi(clean);
         dbCache = clean;
-        if (upgraded) await writeToIndexedDb(clean);
+        if (upgraded || upiFilled) await writeToIndexedDb(clean);
         return clean;
       }
       const fromLs = readFromLocalStorageBackup();
       if (fromLs && Array.isArray(fromLs.profiles) && fromLs.profiles.length > 0) {
         const clean = ensureSchemaIntegrity(fromLs);
         upgradeCatalogSeedNonDestructive(clean);
+        backfillDemoUpi(clean);
         dbCache = clean;
         await writeToIndexedDb(clean);
         return clean;
@@ -1025,7 +1052,24 @@ function getRoleForUser(db: LocalDatabaseSchema, userId: number): UserRole {
   return db.user_roles.find((r) => r.user_id === userId)?.role || 'STUDENT';
 }
 
-function toPublicUser(db: LocalDatabaseSchema, p: ProfileRow): User {
+const UPI_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}@[a-zA-Z0-9]{2,32}$/;
+
+export function validateUpiIdFormat(raw: string): { valid: boolean; normalized: string; error?: string } {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) {
+    return { valid: true, normalized: '' };
+  }
+  if (!UPI_ID_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Enter a valid UPI ID such as name@okaxis, student.rv@okicici, or 9876543210@ybl.',
+    };
+  }
+  return { valid: true, normalized };
+}
+
+function toPublicUser(db: LocalDatabaseSchema, p: ProfileRow, includePrivateUpi = true): User {
   return {
     id: p.id,
     email: p.email,
@@ -1037,6 +1081,7 @@ function toPublicUser(db: LocalDatabaseSchema, p: ProfileRow): User {
     bio: p.bio,
     preferredLocation: p.preferred_location,
     avatarUrl: p.avatar_url || '',
+    upiId: includePrivateUpi ? (p.upi_id || '') : undefined,
     verifiedEmail: Boolean(p.verified_email),
     isSuspended: Boolean(p.is_suspended),
     createdAt: p.created_at,
@@ -1080,7 +1125,8 @@ function requireLocalAdmin(db: LocalDatabaseSchema, user: User): void {
 function hydrateListing(
   db: LocalDatabaseSchema,
   row: ListingRow,
-  currentUserId?: number
+  currentUserId?: number,
+  includePurchaseUpi = false
 ): Listing {
   const owner = db.profiles.find((p) => p.id === row.owner_id);
   const cat = db.categories.find((c) => c.id === row.category_id);
@@ -1100,6 +1146,11 @@ function hydrateListing(
         10
       : null;
 
+  const isPurchaseRelevant =
+    includePurchaseUpi &&
+    (row.exchange_type === 'SELL' || row.exchange_type === 'RENT') &&
+    row.availability_status === 'AVAILABLE';
+
   return {
     id: row.id,
     ownerId: row.owner_id,
@@ -1110,6 +1161,7 @@ function hydrateListing(
     ownerVerified: Boolean(owner?.verified_email),
     ownerRating: avgRating,
     ownerReviewCount: ownerReviews.length,
+    ownerUpiId: isPurchaseRelevant ? (owner?.upi_id || '') : undefined,
     categoryId: row.category_id,
     categoryName: cat?.name || 'Campus Resource',
     categorySlug: cat?.slug || 'general',
@@ -1350,7 +1402,7 @@ export async function dispatchLocalRequest<T = any>(
 
     const exists = db.profiles.find((p) => p.email.toLowerCase() === email);
     if (exists) {
-      throw new LocalDbError('An account with this email is already registered on this device. Please sign in.', 409);
+      throw new LocalDbError('An account with this email is already registered. Please sign in.', 409);
     }
 
     const userId = nextId(db, 'profiles');
@@ -1393,7 +1445,7 @@ export async function dispatchLocalRequest<T = any>(
       userId,
       type: 'WELCOME',
       title: 'Welcome to Student Stack!',
-      body: 'Your account is saved locally on this device. Explore campus gear or list an unused item.',
+      body: 'Your Student Stack account is ready. Explore campus gear or list an unused item.',
       linkScreen: 'home',
       linkId: null,
     });
@@ -1418,7 +1470,7 @@ export async function dispatchLocalRequest<T = any>(
 
     const profile = db.profiles.find((p) => p.email.toLowerCase() === email);
     if (!profile) {
-      throw new LocalDbError('No account found for this email on this device. Please register first or use a demo account.', 401);
+      throw new LocalDbError('No account found for this email. Please register first or use a demo account.', 401);
     }
 
     const valid = await verifyPasswordLocal(password, profile.password_hash);
@@ -1619,6 +1671,18 @@ export async function dispatchLocalRequest<T = any>(
       throw new LocalDbError('Please specify a preferred campus exchange location.', 400);
     }
 
+    const parsedPrice = Number(body.price);
+    const parsedRentalPrice = Number(body.rentalPrice);
+    if (exchangeType === 'SELL' && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
+      throw new LocalDbError('Please enter a valid sale price greater than ₹0 (or choose Donate/Borrow for free items).', 400);
+    }
+    if (exchangeType === 'RENT' && (!Number.isFinite(parsedRentalPrice) || parsedRentalPrice <= 0)) {
+      throw new LocalDbError('Please enter a valid rental price greater than ₹0.', 400);
+    }
+    if (exchangeType === 'BUY' && (body.price === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+      throw new LocalDbError('Please enter a valid non-negative budget amount.', 400);
+    }
+
     const lid = nextId(db, 'listings');
     const ts = nowIso();
     const row: ListingRow = {
@@ -1629,8 +1693,8 @@ export async function dispatchLocalRequest<T = any>(
       title,
       description,
       exchange_type: exchangeType as ExchangeType,
-      price: Math.max(0, Math.round(Number(body.price) || 0)),
-      rental_price: Math.max(0, Math.round(Number(body.rentalPrice) || 0)),
+      price: exchangeType === 'SELL' || exchangeType === 'BUY' ? Math.max(0, Math.round(parsedPrice || 0)) : 0,
+      rental_price: exchangeType === 'RENT' ? Math.max(0, Math.round(parsedRentalPrice || 0)) : 0,
       rental_duration: typeof body.rentalDuration === 'string' ? body.rentalDuration.trim().slice(0, 60) : '',
       condition: condition as ItemCondition,
       quantity: Math.max(1, Math.min(99, Math.round(Number(body.quantity) || 1))),
@@ -1796,8 +1860,15 @@ export async function dispatchLocalRequest<T = any>(
         (r) => r.listing_id === id && r.requester_id === user.id && (r.status === 'PENDING' || r.status === 'ACCEPTED')
       );
       return {
-        listing: hydrateListing(db, existing, user.id),
-        existingRequest: existingReq ? { id: existingReq.id, status: existingReq.status } : null,
+        listing: hydrateListing(db, existing, user.id, true),
+        existingRequest: existingReq
+          ? {
+              id: existingReq.id,
+              status: existingReq.status,
+              paymentMethod: existingReq.payment_method || '',
+              upiStatus: existingReq.upi_status || '',
+            }
+          : null,
       } as T;
     }
 
@@ -1808,7 +1879,19 @@ export async function dispatchLocalRequest<T = any>(
       const title = typeof body.title === 'string' ? body.title.trim() : existing.title;
       const description = typeof body.description === 'string' ? body.description.trim() : existing.description;
       if (title.length < 3 || description.length < 10) {
-        throw new LocalDbError('Title and description are required.', 400);
+        throw new LocalDbError('Title (min 3 chars) and description (min 10 chars) are required.', 400);
+      }
+      const nextExchangeType =
+        typeof body.exchangeType === 'string' && VALID_EXCHANGE_TYPES.has(body.exchangeType.toUpperCase() as ExchangeType)
+          ? (body.exchangeType.toUpperCase() as ExchangeType)
+          : existing.exchange_type;
+      const nextPrice = body.price !== undefined ? Number(body.price) : existing.price;
+      const nextRentalPrice = body.rentalPrice !== undefined ? Number(body.rentalPrice) : existing.rental_price;
+      if (nextExchangeType === 'SELL' && (!Number.isFinite(nextPrice) || nextPrice <= 0)) {
+        throw new LocalDbError('Please enter a valid sale price greater than ₹0.', 400);
+      }
+      if (nextExchangeType === 'RENT' && (!Number.isFinite(nextRentalPrice) || nextRentalPrice <= 0)) {
+        throw new LocalDbError('Please enter a valid rental price greater than ₹0.', 400);
       }
       existing.title = title;
       existing.description = description;
@@ -1816,11 +1899,9 @@ export async function dispatchLocalRequest<T = any>(
         existing.category_id = Number(body.categoryId);
       }
       if (typeof body.subcategory === 'string') existing.subcategory = body.subcategory.trim();
-      if (typeof body.exchangeType === 'string' && VALID_EXCHANGE_TYPES.has(body.exchangeType.toUpperCase() as ExchangeType)) {
-        existing.exchange_type = body.exchangeType.toUpperCase() as ExchangeType;
-      }
-      if (body.price !== undefined) existing.price = Math.max(0, Math.round(Number(body.price) || 0));
-      if (body.rentalPrice !== undefined) existing.rental_price = Math.max(0, Math.round(Number(body.rentalPrice) || 0));
+      existing.exchange_type = nextExchangeType;
+      if (body.price !== undefined) existing.price = Math.max(0, Math.round(nextPrice || 0));
+      if (body.rentalPrice !== undefined) existing.rental_price = Math.max(0, Math.round(nextRentalPrice || 0));
       if (typeof body.rentalDuration === 'string') existing.rental_duration = body.rentalDuration.trim();
       if (typeof body.condition === 'string' && VALID_CONDITIONS.has(body.condition as ItemCondition)) {
         existing.condition = body.condition as ItemCondition;
@@ -1998,6 +2079,24 @@ export async function dispatchLocalRequest<T = any>(
         ? listing.rental_price
         : listing.price;
 
+    const paymentMethodRaw =
+      typeof body.paymentMethod === 'string' ? body.paymentMethod.toUpperCase() : '';
+    const paymentMethod: 'UPI' | 'CASH_OR_HANDOVER' | '' =
+      paymentMethodRaw === 'UPI'
+        ? 'UPI'
+        : paymentMethodRaw === 'CASH_OR_HANDOVER'
+        ? 'CASH_OR_HANDOVER'
+        : '';
+    const upiStatusRaw = typeof body.upiStatus === 'string' ? body.upiStatus.toUpperCase() : '';
+    const upiStatus: 'NOT_STARTED' | 'INTENT_OPENED' | 'BUYER_MARKED_PAID' | 'SELLER_CONFIRMED' | '' =
+      paymentMethod === 'UPI'
+        ? upiStatusRaw === 'BUYER_MARKED_PAID'
+          ? 'BUYER_MARKED_PAID'
+          : 'INTENT_OPENED'
+        : '';
+    const upiReferenceNote =
+      typeof body.upiReferenceNote === 'string' ? body.upiReferenceNote.trim().slice(0, 120) : '';
+
     db.requests.unshift({
       id: reqId,
       listing_id: listingId,
@@ -2011,6 +2110,9 @@ export async function dispatchLocalRequest<T = any>(
       expected_return_date: expectedReturnDate,
       offered_listing_id: offeredListingId,
       offered_item_title: offeredItemTitle,
+      payment_method: paymentMethod,
+      upi_status: upiStatus,
+      upi_reference_note: upiReferenceNote,
       return_confirmed_by_requester: 0,
       return_confirmed_by_owner: 0,
       status: 'PENDING',
@@ -2020,17 +2122,31 @@ export async function dispatchLocalRequest<T = any>(
 
     pushNotification(db, {
       userId: listing.owner_id,
-      type: 'REQUEST_NEW',
-      title: isSwapInsteadOfBuy ? 'New Swap Proposal!' : `New ${requestType} Request`,
-      body: isSwapInsteadOfBuy
-        ? `${user.fullName} proposed swapping "${offeredItemTitle}"${proposedPrice > 0 ? ` + ₹${proposedPrice}` : ''} for "${listing.title}".`
-        : `${user.fullName} sent a ${requestType.toLowerCase()} request for "${listing.title}".`,
+      type: paymentMethod === 'UPI' ? 'UPI_PURCHASE_REPORTED' : 'REQUEST_NEW',
+      title:
+        paymentMethod === 'UPI'
+          ? 'UPI Purchase Attempt — Please Verify'
+          : isSwapInsteadOfBuy
+          ? 'New Swap Proposal!'
+          : `New ${requestType} Request`,
+      body:
+        paymentMethod === 'UPI'
+          ? `${user.fullName} initiated a ₹${proposedPrice} UPI purchase for "${listing.title}". Verify receipt in your UPI app before confirming the sale.`
+          : isSwapInsteadOfBuy
+          ? `${user.fullName} proposed swapping "${offeredItemTitle}"${proposedPrice > 0 ? ` + ₹${proposedPrice}` : ''} for "${listing.title}".`
+          : `${user.fullName} sent a ${requestType.toLowerCase()} request for "${listing.title}".`,
       linkScreen: 'received-requests',
       linkId: reqId,
     });
 
     await saveLocalDb(db);
-    return { id: reqId, status: 'PENDING', requestType } as T;
+    return {
+      id: reqId,
+      status: 'PENDING',
+      requestType,
+      paymentMethod,
+      upiStatus,
+    } as T;
   }
 
   const reqStatusMatch = pathname.match(/^\/api\/requests\/(\d+)\/status$/);
@@ -2156,6 +2272,53 @@ export async function dispatchLocalRequest<T = any>(
       return { ok: true, status: 'ACCEPTED', bothConfirmed: false } as T;
     }
 
+    if (action === 'confirm_sale') {
+      if (!isOwner) {
+        throw new LocalDbError('Only the seller can confirm a sale and mark the listing as sold.', 403);
+      }
+      if (record.status !== 'PENDING' && record.status !== 'ACCEPTED') {
+        throw new LocalDbError('Only pending or accepted purchase requests can be confirmed as sold.', 400);
+      }
+      record.status = 'COMPLETED';
+      record.return_confirmed_by_owner = 1;
+      record.return_confirmed_by_requester = 1;
+      if (record.payment_method === 'UPI') {
+        record.upi_status = 'SELLER_CONFIRMED';
+      }
+      record.updated_at = nowIso();
+
+      listing.availability_status = 'SOLD';
+      listing.updated_at = nowIso();
+
+      // Decline competing pending requests on the sold item
+      for (const other of db.requests) {
+        if (other.listing_id === listing.id && other.id !== record.id && other.status === 'PENDING') {
+          other.status = 'REJECTED';
+          other.updated_at = nowIso();
+          pushNotification(db, {
+            userId: other.requester_id,
+            type: 'ITEM_SOLD',
+            title: 'Item Marked Sold',
+            body: `"${listing.title}" has been marked sold by the seller.`,
+            linkScreen: 'history',
+            linkId: other.id,
+          });
+        }
+      }
+
+      pushNotification(db, {
+        userId: record.requester_id,
+        type: 'SALE_CONFIRMED',
+        title: 'Sale Confirmed by Seller!',
+        body: `${user.fullName} confirmed the sale for "${listing.title}". You can review your purchase in My Activity.`,
+        linkScreen: 'history',
+        linkId: id,
+      });
+
+      await saveLocalDb(db);
+      return { ok: true, status: 'COMPLETED', listingStatus: 'SOLD' } as T;
+    }
+
     if (action === 'complete') {
       if (record.status !== 'ACCEPTED') {
         throw new LocalDbError('Only accepted requests can be marked completed.', 400);
@@ -2164,6 +2327,9 @@ export async function dispatchLocalRequest<T = any>(
       record.status = 'COMPLETED';
       record.return_confirmed_by_owner = 1;
       record.return_confirmed_by_requester = 1;
+      if (record.payment_method === 'UPI') {
+        record.upi_status = 'SELLER_CONFIRMED';
+      }
       record.updated_at = nowIso();
       listing.availability_status = isLoan
         ? 'AVAILABLE'
@@ -2184,7 +2350,7 @@ export async function dispatchLocalRequest<T = any>(
         userId: otherId,
         type: 'EXCHANGE_COMPLETED',
         title: 'Exchange Completed!',
-        body: `The handover for "${listing.title}" is complete. Share a rating in Exchange History!`,
+        body: `The handover for "${listing.title}" is complete. Share a rating in My Activity!`,
         linkScreen: 'history',
         linkId: id,
       });
@@ -2449,14 +2615,27 @@ export async function dispatchLocalRequest<T = any>(
         listing_title: listing?.title || 'Campus Exchange',
       };
     });
+    const isOwnProfile = pid === user.id;
+    const soldListings = isOwnProfile
+      ? db.listings
+          .filter((l) => l.owner_id === pid && (l.availability_status === 'SOLD' || l.availability_status === 'EXCHANGED' || l.availability_status === 'DONATED'))
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+          .map((l) => hydrateListing(db, l, user.id))
+      : [];
+    const pendingRequestsCount = isOwnProfile
+      ? db.requests.filter((r) => (r.owner_id === pid || r.requester_id === pid) && r.status === 'PENDING').length
+      : 0;
     return {
       profile: {
-        ...toPublicUser(db, p),
+        ...toPublicUser(db, p, isOwnProfile),
         completedExchanges,
         averageRating,
         reviewCount: revRows.length,
+        soldCount: soldListings.length,
+        pendingRequestsCount,
       },
       activeListings,
+      soldListings,
       reviews,
     } as T;
   }
@@ -2464,9 +2643,11 @@ export async function dispatchLocalRequest<T = any>(
   if (method === 'PATCH' && pathname === '/api/profile') {
     const p = db.profiles.find((x) => x.id === user.id);
     if (!p) throw new LocalDbError('Profile not found.', 404);
-    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
-    if (fullName.length < 2) throw new LocalDbError('Name must be at least 2 characters.', 400);
-    p.full_name = fullName;
+    if (body.fullName !== undefined) {
+      const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+      if (fullName.length < 2) throw new LocalDbError('Name must be at least 2 characters.', 400);
+      p.full_name = fullName;
+    }
     if (typeof body.branch === 'string' && body.branch.trim()) p.branch = body.branch.trim();
     if (typeof body.academicYear === 'string' && body.academicYear.trim()) p.academic_year = body.academicYear.trim();
     if (body.semester) p.semester = Math.max(1, Math.min(8, Number(body.semester)));
@@ -2475,9 +2656,16 @@ export async function dispatchLocalRequest<T = any>(
     if (typeof body.avatarUrl === 'string' && (body.avatarUrl === '' || body.avatarUrl.startsWith('data:image/') || body.avatarUrl.startsWith('/uploads/'))) {
       p.avatar_url = body.avatarUrl;
     }
+    if (body.upiId !== undefined) {
+      const check = validateUpiIdFormat(typeof body.upiId === 'string' ? body.upiId : '');
+      if (!check.valid) {
+        throw new LocalDbError(check.error || 'Invalid UPI ID format.', 400);
+      }
+      p.upi_id = check.normalized;
+    }
     p.updated_at = nowIso();
     await saveLocalDb(db);
-    return { user: toPublicUser(db, p) } as T;
+    return { user: toPublicUser(db, p, true) } as T;
   }
 
   if (method === 'POST' && pathname === '/api/reviews') {
@@ -2926,7 +3114,7 @@ export async function dispatchLocalRequest<T = any>(
 
     let reply = '';
     if (matches.length === 0) {
-      reply = `I searched all live listings on this device and couldn't find an exact match for "${message}". Try browsing Explore or post a "BUY" request so classmates with spare gear can reach out!`;
+      reply = `I searched all live campus listings and couldn't find an exact match for "${message}". Try browsing Explore or post a "BUY" request so classmates with spare gear can reach out!`;
     } else {
       const lines = matches.slice(0, 3).map((m) => {
         const priceLabel =

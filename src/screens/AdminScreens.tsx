@@ -9,6 +9,7 @@ import {
   UserX,
   Users,
   Layers,
+  X,
 } from 'lucide-react';
 import type { Category, Listing, NavigationTarget, User } from '../types';
 import { apiFetch, formatRelativeDate } from '../lib/api';
@@ -52,6 +53,12 @@ export const AdminDashboardScreen: React.FC<{
   const [reports, setReports] = useState<AdminReport[]>([]);
   const [listings, setListings] = useState<Listing[]>([]);
   const [loading, setLoading] = useState(true);
+  const [confirmRemove, setConfirmRemove] = useState<
+    | { kind: 'listing'; id: number; title: string }
+    | { kind: 'report'; reportId: number; title: string }
+    | null
+  >(null);
+  const [removing, setRemoving] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -82,19 +89,32 @@ export const AdminDashboardScreen: React.FC<{
         <Shield className="w-10 h-10 mx-auto mb-2" />
         <h1 className="font-display font-extrabold text-2xl">Administrator Access Required</h1>
         <p className="text-sm mt-1">
-          Student accounts cannot access moderation tools. Role permissions are enforced on the backend.
+          Student accounts cannot access moderation tools. Role permissions are enforced automatically.
         </p>
       </div>
     );
   }
 
-  const handleRemoveListing = async (id: number, title: string) => {
+  const executeConfirmedRemoval = async () => {
+    if (!confirmRemove) return;
+    setRemoving(true);
     try {
-      await apiFetch(`/api/admin/listings/${id}`, { method: 'DELETE' });
-      onToast(`Removed listing "${title}".`, 'info');
+      if (confirmRemove.kind === 'listing') {
+        await apiFetch(`/api/admin/listings/${confirmRemove.id}`, { method: 'DELETE' });
+        onToast(`Removed listing "${confirmRemove.title}".`, 'info');
+      } else {
+        await apiFetch(`/api/admin/reports/${confirmRemove.reportId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'RESOLVED', removeListing: true }),
+        });
+        onToast('Listing removed & report resolved.', 'success');
+      }
+      setConfirmRemove(null);
       load();
     } catch (err: any) {
-      onToast(err.message || 'Could not remove listing.', 'error');
+      onToast(err.message || 'Could not complete moderation action.', 'error');
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -208,7 +228,13 @@ export const AdminDashboardScreen: React.FC<{
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleReportDecision(rep.id, 'RESOLVED', true)}
+                        onClick={() =>
+                          setConfirmRemove({
+                            kind: 'report',
+                            reportId: rep.id,
+                            title: rep.listing_title,
+                          })
+                        }
                         className="nb-btn bg-[#FF438F] text-white px-3 py-2 text-xs min-h-[38px]"
                       >
                         Remove Listing
@@ -248,7 +274,13 @@ export const AdminDashboardScreen: React.FC<{
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleRemoveListing(item.id, item.title)}
+                      onClick={() =>
+                        setConfirmRemove({
+                          kind: 'listing',
+                          id: item.id,
+                          title: item.title,
+                        })
+                      }
                       className="nb-btn bg-[#FF438F] text-white px-3 py-2 text-xs inline-flex items-center gap-1 shrink-0 min-h-[38px]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -281,6 +313,50 @@ export const AdminDashboardScreen: React.FC<{
             </div>
           </div>
         </>
+      )}
+
+      {/* Moderation Removal Confirmation Modal */}
+      {confirmRemove && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+          <div className="nb-card-lg bg-[#FAF7EF] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b-2 border-[#151515]">
+              <h2 className="font-display font-extrabold text-xl flex items-center gap-2 text-[#151515]">
+                <Trash2 className="w-5 h-5 text-[#FF438F]" />
+                Remove Listing?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setConfirmRemove(null)}
+                className="p-2 rounded-xl hover:bg-black/5"
+                aria-label="Close confirmation dialog"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm font-medium text-[#2C2A25] leading-relaxed">
+              Permanently remove <strong>&ldquo;{confirmRemove.title}&rdquo;</strong> from the
+              marketplace{confirmRemove.kind === 'report' ? ' and mark this report resolved' : ''}?
+              This action cannot be undone.
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmRemove(null)}
+                className="nb-btn flex-1 bg-white text-[#151515] py-2.5 text-sm min-h-[44px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removing}
+                onClick={executeConfirmedRemoval}
+                className="nb-btn flex-1 bg-[#FF438F] text-white py-2.5 text-sm min-h-[44px]"
+              >
+                {removing ? 'Removing...' : 'Yes, Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -335,7 +411,7 @@ export const AdminUsersScreen: React.FC<{
         <div>
           <h1 className="font-display font-extrabold text-3xl">User Management</h1>
           <p className="text-sm font-semibold text-[#151515]/85">
-            Inspect predefined demonstration accounts and suspend or reactivate student access.
+            Inspect campus accounts and suspend or reactivate student access.
           </p>
         </div>
         <button
@@ -392,7 +468,7 @@ export const AdminUsersScreen: React.FC<{
                     </>
                   ) : (
                     <>
-                      <UserX className="w-4 h-4" /> Suspend Demo Account
+                      <UserX className="w-4 h-4" /> Suspend Account
                     </>
                   )}
                 </button>
@@ -419,6 +495,8 @@ export const AdminCategoriesScreen: React.FC<{
   const [color, setColor] = useState('#FFE500');
   const [isElectronic, setIsElectronic] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = async () => {
     const res = await apiFetch<{ categories: Category[] }>('/api/categories');
@@ -450,13 +528,18 @@ export const AdminCategoriesScreen: React.FC<{
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const confirmDeleteCategory = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/admin/categories/${id}`, { method: 'DELETE' });
-      onToast('Category deleted.', 'info');
+      await apiFetch(`/api/admin/categories/${deleteTarget.id}`, { method: 'DELETE' });
+      onToast(`Category "${deleteTarget.name}" deleted.`, 'info');
+      setDeleteTarget(null);
       load();
     } catch (err: any) {
       onToast(err.message || 'Cannot delete category.', 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -559,7 +642,7 @@ export const AdminCategoriesScreen: React.FC<{
             </div>
             <button
               type="button"
-              onClick={() => handleDelete(cat.id)}
+              onClick={() => setDeleteTarget(cat)}
               aria-label={`Delete ${cat.name}`}
               className="nb-btn bg-white hover:bg-[#FF438F] hover:text-white p-2 min-w-[40px] min-h-[40px] flex items-center justify-center"
             >
@@ -568,6 +651,49 @@ export const AdminCategoriesScreen: React.FC<{
           </div>
         ))}
       </div>
+
+      {/* Category Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+          <div className="nb-card-lg bg-[#FAF7EF] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b-2 border-[#151515]">
+              <h2 className="font-display font-extrabold text-xl flex items-center gap-2 text-[#151515]">
+                <Trash2 className="w-5 h-5 text-[#FF438F]" />
+                Delete Category?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="p-2 rounded-xl hover:bg-black/5"
+                aria-label="Close confirmation dialog"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm font-medium text-[#2C2A25] leading-relaxed">
+              Delete the category <strong>&ldquo;{deleteTarget.name}&rdquo;</strong>? Categories
+              that still contain listings cannot be removed.
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="nb-btn flex-1 bg-white text-[#151515] py-2.5 text-sm min-h-[44px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={confirmDeleteCategory}
+                className="nb-btn flex-1 bg-[#FF438F] text-white py-2.5 text-sm min-h-[44px]"
+              >
+                {deleting ? 'Deleting...' : 'Delete Category'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

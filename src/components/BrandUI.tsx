@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bookmark,
   Download,
@@ -92,6 +92,10 @@ export const SafeImage: React.FC<{
 }> = ({ src, alt, className = 'w-full h-full object-cover', fallbackColor = '#FFE500' }) => {
   const [failed, setFailed] = useState(false);
 
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   if (!src || failed) {
     const isDarkFallback =
       fallbackColor === '#8954F6' || fallbackColor === '#FF438F' || fallbackColor === '#151515';
@@ -159,7 +163,9 @@ export const ListingCard: React.FC<{
           src={cover}
           alt={listing.title}
           fallbackColor={listing.categoryColor || '#FFE500'}
-          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+          className={`w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200 ${
+            listing.availabilityStatus === 'SOLD' ? 'opacity-75 grayscale-[25%]' : ''
+          }`}
         />
         <div className="absolute top-3 left-3">
           <ExchangeBadge type={listing.exchangeType} compact />
@@ -180,7 +186,13 @@ export const ListingCard: React.FC<{
           </button>
         )}
         {listing.availabilityStatus !== 'AVAILABLE' && (
-          <div className="absolute bottom-2.5 left-3 bg-[#151515] text-[#FFE500] text-[11px] font-bold px-2.5 py-0.5 rounded-lg">
+          <div
+            className={`absolute bottom-2.5 left-3 text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg border-2 ${
+              listing.availabilityStatus === 'SOLD'
+                ? 'bg-[#151515] text-[#FFE500] border-[#FFE500] shadow-[2px_2px_0px_#151515]'
+                : 'bg-[#151515] text-[#FFE500] border-[#151515]'
+            }`}
+          >
             {listing.availabilityStatus}
           </div>
         )}
@@ -338,7 +350,7 @@ export const OfflineBanner: React.FC<{ onOpenOfflineScreen: () => void }> = ({
     <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md bg-[#FF438F] text-white border-2 border-[#151515] shadow-[4px_4px_0px_#151515] rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
       <div className="flex items-center gap-2 text-xs font-bold">
         <WifiOff className="w-4 h-4 shrink-0" />
-        <span>Offline mode · All local data remains available on this device.</span>
+        <span>Offline mode · Saved listings and activity remain available.</span>
       </div>
       <button
         type="button"

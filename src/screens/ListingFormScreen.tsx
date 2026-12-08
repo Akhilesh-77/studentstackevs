@@ -33,14 +33,15 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
   const [generatingAi, setGeneratingAi] = useState(false);
   const [pricingAi, setPricingAi] = useState(false);
   const [fairPrice, setFairPrice] = useState<FairPriceSuggestion | null>(null);
+  const [formError, setFormError] = useState('');
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [subcategory, setSubcategory] = useState('');
   const [exchangeType, setExchangeType] = useState<ExchangeType>('SELL');
-  const [price, setPrice] = useState('0');
-  const [rentalPrice, setRentalPrice] = useState('0');
+  const [price, setPrice] = useState('');
+  const [rentalPrice, setRentalPrice] = useState('');
   const [rentalDuration, setRentalDuration] = useState('per week');
   const [condition, setCondition] = useState<ItemCondition>('Like New');
   const [quantity, setQuantity] = useState('1');
@@ -191,16 +192,62 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+
+    const fail = (msg: string) => {
+      setFormError(msg);
+      onToast(msg, 'error');
+    };
+
     if (title.trim().length < 3) {
-      onToast('Title must be at least 3 characters.', 'error');
+      fail('Item title must be at least 3 characters.');
+      return;
+    }
+    if (!categoryId) {
+      fail('Please choose a category for this resource.');
       return;
     }
     if (description.trim().length < 10) {
-      onToast('Description must be at least 10 characters.', 'error');
+      fail('Description must be at least 10 characters.');
+      return;
+    }
+
+    const numericPrice = Number(price);
+    const numericRentalPrice = Number(rentalPrice);
+    const numericQty = Number(quantity);
+
+    if (exchangeType === 'SELL') {
+      if (price.trim() === '' || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+        fail('Please enter a valid selling price greater than ₹0.');
+        return;
+      }
+    }
+    if (exchangeType === 'RENT') {
+      if (
+        rentalPrice.trim() === '' ||
+        !Number.isFinite(numericRentalPrice) ||
+        numericRentalPrice <= 0
+      ) {
+        fail('Please enter a valid rental price greater than ₹0.');
+        return;
+      }
+      if (!rentalDuration.trim()) {
+        fail('Please enter a rental duration (e.g., per week).');
+        return;
+      }
+    }
+    if (exchangeType === 'BUY') {
+      if (price.trim() !== '' && (!Number.isFinite(numericPrice) || numericPrice < 0)) {
+        fail('Target budget cannot be negative.');
+        return;
+      }
+    }
+    if (!Number.isInteger(numericQty) || numericQty < 1 || numericQty > 99) {
+      fail('Quantity must be a whole number between 1 and 99.');
       return;
     }
     if (!exchangeLocation.trim()) {
-      onToast('Please enter a preferred campus exchange location.', 'error');
+      fail('Please enter a preferred campus exchange location.');
       return;
     }
 
@@ -212,11 +259,16 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
         categoryId: Number(categoryId),
         subcategory: subcategory.trim(),
         exchangeType,
-        price: exchangeType === 'SELL' || exchangeType === 'BUY' ? Number(price) || 0 : 0,
-        rentalPrice: exchangeType === 'RENT' ? Number(rentalPrice) || 0 : 0,
-        rentalDuration: exchangeType === 'RENT' || exchangeType === 'BORROW' ? rentalDuration.trim() : '',
+        price:
+          exchangeType === 'SELL' || exchangeType === 'BUY'
+            ? Math.max(0, Math.round(numericPrice || 0))
+            : 0,
+        rentalPrice:
+          exchangeType === 'RENT' ? Math.max(0, Math.round(numericRentalPrice || 0)) : 0,
+        rentalDuration:
+          exchangeType === 'RENT' || exchangeType === 'BORROW' ? rentalDuration.trim() : '',
         condition,
-        quantity: Number(quantity) || 1,
+        quantity: numericQty,
         branch: branch.trim(),
         semester: semester ? Number(semester) : null,
         exchangeLocation: exchangeLocation.trim(),
@@ -268,6 +320,11 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
       </div>
 
       <form onSubmit={handleSubmit} className="nb-card-lg bg-white p-6 sm:p-8 space-y-6">
+        {formError && (
+          <div className="p-3.5 rounded-xl bg-[#FF438F] text-white border-2 border-[#151515] text-xs font-extrabold">
+            {formError}
+          </div>
+        )}
         {/* Exchange Mode Selector */}
         <div>
           <label className="block text-xs font-extrabold uppercase tracking-wide mb-2">
@@ -485,13 +542,19 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
           {(exchangeType === 'SELL' || exchangeType === 'BUY') && (
             <div>
               <label className="block text-xs font-extrabold uppercase mb-1.5">
-                {exchangeType === 'BUY' ? 'Target Budget (₹)' : 'Selling Price (₹)'}
+                {exchangeType === 'BUY' ? 'Target Budget (₹)' : 'Selling Price (₹) *'}
               </label>
               <input
                 type="number"
-                min={0}
+                min={exchangeType === 'SELL' ? 1 : 0}
+                step="1"
+                required={exchangeType === 'SELL'}
                 value={price}
-                onChange={(e) => setPrice(e.target.value)}
+                onChange={(e) => {
+                  setPrice(e.target.value);
+                  if (formError) setFormError('');
+                }}
+                placeholder={exchangeType === 'SELL' ? 'e.g., 450' : 'e.g., 500'}
                 className="nb-input w-full px-3.5 py-3 text-sm font-mono font-bold"
               />
             </div>
@@ -500,13 +563,19 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
           {exchangeType === 'RENT' && (
             <div>
               <label className="block text-xs font-extrabold uppercase mb-1.5">
-                Rental Price (₹)
+                Rental Price (₹) *
               </label>
               <input
                 type="number"
-                min={0}
+                min={1}
+                step="1"
+                required
                 value={rentalPrice}
-                onChange={(e) => setRentalPrice(e.target.value)}
+                onChange={(e) => {
+                  setRentalPrice(e.target.value);
+                  if (formError) setFormError('');
+                }}
+                placeholder="e.g., 100"
                 className="nb-input w-full px-3.5 py-3 text-sm font-mono font-bold"
               />
             </div>

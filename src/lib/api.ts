@@ -114,7 +114,7 @@ export async function apiFetch<T = any>(
             ...fallback.suggestion,
             source: 'local-fallback',
             fallbackReason:
-              aiErr?.message || 'Live AI service unavailable — calculated from local campus listings.',
+              aiErr?.message || 'Live AI service unavailable — calculated from campus marketplace benchmarks.',
           },
         } as T;
       }
@@ -178,7 +178,7 @@ export async function apiFetch<T = any>(
     if (err instanceof ApiError) {
       throw err;
     }
-    throw new ApiError(err?.message || 'Local storage operation failed.', 500);
+    throw new ApiError(err?.message || 'Data operation failed. Please try again.', 500);
   }
 }
 

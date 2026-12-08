@@ -53,6 +53,7 @@ export interface User {
   bio: string;
   preferredLocation: string;
   avatarUrl: string;
+  upiId?: string;
   verifiedEmail: boolean;
   isSuspended: boolean;
   createdAt: string;
@@ -79,6 +80,7 @@ export interface Listing {
   ownerVerified: boolean;
   ownerRating: number | null;
   ownerReviewCount: number;
+  ownerUpiId?: string;
   categoryId: number;
   categoryName: string;
   categorySlug: string;
@@ -140,6 +142,9 @@ export interface ExchangeRequestRecord {
   offered_item_title?: string;
   offered_listing_image?: string | null;
   offered_listing_price?: number | null;
+  payment_method?: 'UPI' | 'CASH_OR_HANDOVER' | '';
+  upi_status?: 'NOT_STARTED' | 'INTENT_OPENED' | 'BUYER_MARKED_PAID' | 'SELLER_CONFIRMED' | '';
+  upi_reference_note?: string;
 }
 
 export interface FairPriceSuggestion {

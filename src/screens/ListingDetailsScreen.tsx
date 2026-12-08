@@ -1,19 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BadgeCheck,
   Bookmark,
   Calendar,
+  Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Edit3,
+  ExternalLink,
   Flag,
   MapPin,
   MessageSquare,
   Plus,
   Repeat,
   Send,
+  ShieldCheck,
+  Smartphone,
   Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { Listing, NavigationTarget, User } from '../types';
@@ -26,6 +34,13 @@ interface SwapMatchListing extends Listing {
   estimatedDelta?: number;
 }
 
+interface ExistingRequestSummary {
+  id: number;
+  status: string;
+  paymentMethod?: string;
+  upiStatus?: string;
+}
+
 interface ListingDetailsProps {
   listingId: number;
   user: User;
@@ -34,6 +49,22 @@ interface ListingDetailsProps {
   onToggleSave: (listingId: number) => Promise<boolean>;
   onToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
   onRefreshSummary: () => void;
+}
+
+function buildUpiPaymentUri(params: {
+  upiId: string;
+  sellerName: string;
+  amount: number;
+  productTitle: string;
+}): string {
+  const qs = new URLSearchParams({
+    pa: params.upiId.trim(),
+    pn: params.sellerName.trim().slice(0, 50),
+    am: params.amount.toFixed(2),
+    cu: 'INR',
+    tn: `Student Stack - ${params.productTitle.trim().slice(0, 42)}`,
+  });
+  return `upi://pay?${qs.toString()}`;
 }
 
 export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
@@ -46,7 +77,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
   onRefreshSummary,
 }) => {
   const [listing, setListing] = useState<Listing | null>(null);
-  const [existingRequest, setExistingRequest] = useState<{ id: number; status: string } | null>(null);
+  const [existingRequest, setExistingRequest] = useState<ExistingRequestSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeImg, setActiveImg] = useState(0);
 
@@ -58,6 +89,20 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
   const [startDate, setStartDate] = useState('');
   const [expectedReturnDate, setExpectedReturnDate] = useState('');
   const [submittingReq, setSubmittingReq] = useState(false);
+
+  // Buy Using UPI modal state
+  const [upiModalOpen, setUpiModalOpen] = useState(false);
+  const [upiIntentOpened, setUpiIntentOpened] = useState(false);
+  const [upiCopied, setUpiCopied] = useState(false);
+  const [upiReferenceNote, setUpiReferenceNote] = useState('');
+  const [upiBuyerMessage, setUpiBuyerMessage] = useState('');
+  const [submittingUpi, setSubmittingUpi] = useState(false);
+
+  // Seller Mark as Sold & Delete confirmation modals
+  const [soldConfirmOpen, setSoldConfirmOpen] = useState(false);
+  const [markingSold, setMarkingSold] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingListing, setDeletingListing] = useState(false);
 
   // Report modal state (Screen 23)
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -79,7 +124,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    apiFetch<{ listing: Listing; existingRequest: { id: number; status: string } | null }>(
+    apiFetch<{ listing: Listing; existingRequest: ExistingRequestSummary | null }>(
       `/api/listings/${listingId}`
     )
       .then((res) => {
@@ -113,6 +158,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
   useEffect(() => {
     if (!listing) return;
     if (listing.ownerId === user.id) return;
+    if (listing.availabilityStatus !== 'AVAILABLE') return;
     if (listing.exchangeType !== 'SELL' && listing.exchangeType !== 'EXCHANGE') return;
     let active = true;
     setLoadingSwaps(true);
@@ -136,7 +182,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
     return () => {
       active = false;
     };
-  }, [listing?.id, listing?.ownerId, listing?.exchangeType, user.id]);
+  }, [listing?.id, listing?.ownerId, listing?.exchangeType, listing?.availabilityStatus, user.id]);
 
   if (loading) {
     return (
@@ -160,11 +206,19 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
   const isOwner = listing.ownerId === user.id;
   const priceInfo = getPriceDisplay(listing);
   const isAvailable = listing.availabilityStatus === 'AVAILABLE';
+  const isSold = listing.availabilityStatus === 'SOLD';
+  const payableAmount =
+    listing.exchangeType === 'RENT' ? listing.rentalPrice : listing.price;
+  const canBuyWithUpi =
+    !isOwner &&
+    isAvailable &&
+    ((listing.exchangeType === 'SELL' && listing.price > 0) ||
+      (listing.exchangeType === 'RENT' && listing.rentalPrice > 0));
 
   const getPrimaryActionLabel = () => {
     switch (listing.exchangeType) {
       case 'SELL':
-        return 'Request to Buy';
+        return 'Request to Buy (Pay at Handover)';
       case 'BUY':
         return 'Offer Your Item';
       case 'RENT':
@@ -176,6 +230,19 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
       case 'DONATE':
         return 'Request Donation';
     }
+  };
+
+  const statusPillStyle = () => {
+    if (listing.availabilityStatus === 'AVAILABLE') {
+      return 'bg-[#36DDA5] text-[#151515]';
+    }
+    if (listing.availabilityStatus === 'SOLD') {
+      return 'bg-[#151515] text-[#FFE500]';
+    }
+    if (listing.availabilityStatus === 'PAUSED' || listing.availabilityStatus === 'RENTED') {
+      return 'bg-[#FFE500] text-[#151515]';
+    }
+    return 'bg-[#FAF7EF] text-[#151515]';
   };
 
   const handleSave = async () => {
@@ -195,16 +262,130 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
     }
   };
 
+  const handleConfirmMarkSold = async () => {
+    setMarkingSold(true);
+    try {
+      await apiFetch(`/api/listings/${listing.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'SOLD' }),
+      });
+      setListing((prev) => (prev ? { ...prev, availabilityStatus: 'SOLD' } : prev));
+      setSoldConfirmOpen(false);
+      onToast('Listing marked as Sold and moved to your Sold section.', 'success');
+      onRefreshSummary();
+    } catch (err: any) {
+      onToast(err.message || 'Could not update listing status.', 'error');
+    } finally {
+      setMarkingSold(false);
+    }
+  };
+
+  const handleConfirmDeleteListing = async () => {
+    setDeletingListing(true);
+    try {
+      await apiFetch(`/api/listings/${listing.id}`, { method: 'DELETE' });
+      setDeleteConfirmOpen(false);
+      onToast(`Deleted "${listing.title}".`, 'info');
+      onRefreshSummary();
+      onNavigate({ screen: 'my-listings' });
+    } catch (err: any) {
+      onToast(err.message || 'Could not delete listing.', 'error');
+    } finally {
+      setDeletingListing(false);
+    }
+  };
+
+  const openUpiCheckoutModal = () => {
+    setUpiIntentOpened(false);
+    setUpiCopied(false);
+    setUpiReferenceNote('');
+    setUpiBuyerMessage(
+      `Hi ${listing.ownerName.split(' ')[0]}, I'd like to buy "${listing.title}" for ${formatINR(payableAmount)} via UPI and pick it up at ${listing.exchangeLocation}.`
+    );
+    setUpiModalOpen(true);
+  };
+
+  const handleLaunchUpiApp = () => {
+    if (!listing.ownerUpiId) return;
+    const uri = buildUpiPaymentUri({
+      upiId: listing.ownerUpiId,
+      sellerName: listing.ownerName,
+      amount: payableAmount,
+      productTitle: listing.title,
+    });
+    const link = document.createElement('a');
+    link.href = uri;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setUpiIntentOpened(true);
+    onToast(
+      'UPI payment intent launched. Complete payment in your UPI app, then notify the seller below.',
+      'info'
+    );
+  };
+
+  const handleCopyUpiId = async () => {
+    if (!listing.ownerUpiId) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(listing.ownerUpiId);
+      }
+      setUpiCopied(true);
+      onToast('Seller UPI ID copied to clipboard.', 'success');
+      window.setTimeout(() => setUpiCopied(false), 2500);
+    } catch {
+      onToast(`Seller UPI ID: ${listing.ownerUpiId}`, 'info');
+    }
+  };
+
+  const handleSubmitUpiPurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!listing.ownerUpiId) return;
+    setSubmittingUpi(true);
+    try {
+      const res = await apiFetch<ExistingRequestSummary>('/api/requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          listingId: listing.id,
+          proposedPrice: payableAmount,
+          paymentMethod: 'UPI',
+          upiStatus: upiIntentOpened ? 'BUYER_MARKED_PAID' : 'INTENT_OPENED',
+          upiReferenceNote: upiReferenceNote.trim(),
+          message:
+            upiBuyerMessage.trim() ||
+            `Initiated ${formatINR(payableAmount)} UPI payment for "${listing.title}". Please verify receipt in your UPI app.`,
+          rentalDuration: listing.exchangeType === 'RENT' ? rentalDuration : '',
+          startDate: listing.exchangeType === 'RENT' ? startDate : '',
+          expectedReturnDate: listing.exchangeType === 'RENT' ? expectedReturnDate : '',
+        }),
+      });
+      setExistingRequest(res);
+      setUpiModalOpen(false);
+      onToast(
+        'Purchase attempt sent! The seller will verify payment in their UPI app and confirm the sale.',
+        'success'
+      );
+      onRefreshSummary();
+    } catch (err: any) {
+      onToast(err.message || 'Could not record UPI purchase attempt.', 'error');
+    } finally {
+      setSubmittingUpi(false);
+    }
+  };
+
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittingReq(true);
     try {
-      const res = await apiFetch<{ id: number; status: string }>('/api/requests', {
+      const res = await apiFetch<ExistingRequestSummary>('/api/requests', {
         method: 'POST',
         body: JSON.stringify({
           listingId: listing.id,
           message: reqMessage,
           proposedPrice: proposedPrice !== '' ? Number(proposedPrice) : undefined,
+          paymentMethod: listing.exchangeType === 'SELL' || listing.exchangeType === 'RENT' ? 'CASH_OR_HANDOVER' : '',
           rentalDuration,
           startDate,
           expectedReturnDate,
@@ -272,7 +453,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
     }
     setSubmittingSwap(true);
     try {
-      const res = await apiFetch<{ id: number; status: string }>('/api/requests', {
+      const res = await apiFetch<ExistingRequestSummary>('/api/requests', {
         method: 'POST',
         body: JSON.stringify({
           listingId: listing.id,
@@ -345,8 +526,13 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
               src={photos[activeImg]}
               alt={`${listing.title} — view ${activeImg + 1}`}
               fallbackColor={listing.categoryColor}
-              className="w-full h-full object-cover"
+              className={`w-full h-full object-cover ${isSold ? 'opacity-75 grayscale-[25%]' : ''}`}
             />
+            {isSold && (
+              <div className="absolute top-3 right-3 bg-[#151515] text-[#FFE500] border-2 border-[#FFE500] shadow-[3px_3px_0px_#151515] font-display font-extrabold text-xs sm:text-sm uppercase tracking-wider px-3.5 py-1.5 rounded-xl">
+                SOLD
+              </div>
+            )}
             {photos.length > 1 && (
               <>
                 <span className="absolute top-3 left-3 bg-[#151515]/90 text-[#FFE500] font-mono text-xs font-bold px-2.5 py-1 rounded-lg border border-[#FFE500]/40">
@@ -417,7 +603,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
                 <div className="font-mono font-bold tabular-nums">{listing.quantity} unit(s)</div>
               </div>
               <div>
-                <div className="text-xs text-[#55524B] font-semibold">Availability</div>
+                <div className="text-xs text-[#55524B] font-semibold">Status</div>
                 <div className="font-extrabold">{listing.availabilityStatus}</div>
               </div>
               {listing.branch && (
@@ -580,7 +766,14 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
         <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-6">
           <div className="nb-card-lg p-6 space-y-4 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <ExchangeBadge type={listing.exchangeType} />
+              <div className="flex flex-wrap items-center gap-2">
+                <ExchangeBadge type={listing.exchangeType} />
+                <span
+                  className={`inline-flex items-center px-2.5 py-1 rounded-xl border-2 border-[#151515] text-[11px] font-extrabold uppercase tracking-wide ${statusPillStyle()}`}
+                >
+                  {listing.availabilityStatus}
+                </span>
+              </div>
               <span className="text-xs font-bold text-[#55524B]">
                 {listing.categoryName}
                 {listing.subcategory ? ` · ${listing.subcategory}` : ''}
@@ -606,50 +799,123 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
               </div>
             </div>
 
+            {isSold && (
+              <div className="p-3.5 rounded-xl bg-[#151515] text-[#FFE500] border-2 border-[#151515] text-xs font-extrabold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>SOLD — This resource is no longer available for purchase.</span>
+              </div>
+            )}
+
             {isOwner ? (
               <div className="space-y-2.5">
                 <div className="p-3 rounded-xl bg-[#FAF7EF] border-2 border-[#151515] text-xs font-bold text-[#4B4840]">
-                  This is your own listing. You cannot request your own item, but you can edit or manage incoming requests.
+                  This is your own listing. You cannot buy or request your own item, but you can manage it here.
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ screen: 'edit-listing', listingId: listing.id })}
-                  className="nb-btn w-full bg-[#FFE500] py-3.5 text-sm flex items-center justify-center gap-2 min-h-[48px]"
-                >
-                  <Edit3 className="w-4 h-4" />
-                  Edit Listing
-                </button>
+
+                {!isSold && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate({ screen: 'edit-listing', listingId: listing.id })}
+                      className="nb-btn w-full bg-[#FFE500] text-[#151515] py-3.5 text-sm flex items-center justify-center gap-2 min-h-[48px]"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                      Edit Listing
+                    </button>
+
+                    {(listing.availabilityStatus === 'AVAILABLE' ||
+                      listing.availabilityStatus === 'PAUSED') && (
+                      <button
+                        type="button"
+                        onClick={() => setSoldConfirmOpen(true)}
+                        className="nb-btn w-full bg-[#36DDA5] text-[#151515] py-3 text-sm flex items-center justify-center gap-2 min-h-[46px]"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        Mark as Sold
+                      </button>
+                    )}
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={() => onNavigate({ screen: 'received-requests' })}
-                  className="nb-btn w-full bg-white py-3 text-sm min-h-[44px]"
+                  className="nb-btn w-full bg-white text-[#151515] py-3 text-sm min-h-[44px]"
                 >
                   View Incoming Requests
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmOpen(true)}
+                  className="nb-btn w-full bg-[#FF438F] text-white py-3 text-sm flex items-center justify-center gap-2 min-h-[44px]"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete Listing
                 </button>
               </div>
             ) : (
               <div className="space-y-3">
                 {existingRequest ? (
-                  <div className="p-4 rounded-xl bg-[#36DDA5] border-2 border-[#151515] text-sm font-bold flex items-center justify-between gap-2">
-                    <span>Request {existingRequest.status}</span>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate({ screen: 'my-requests' })}
-                      className="underline font-extrabold"
-                    >
-                      Track Request
-                    </button>
+                  <div className="p-4 rounded-xl bg-[#36DDA5] border-2 border-[#151515] space-y-2">
+                    <div className="text-sm font-extrabold text-[#151515] flex items-center justify-between gap-2">
+                      <span>
+                        {existingRequest.paymentMethod === 'UPI'
+                          ? `UPI Purchase · ${existingRequest.status}`
+                          : `Request ${existingRequest.status}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigate({
+                            screen:
+                              existingRequest.paymentMethod === 'UPI' ? 'history' : 'my-requests',
+                          })
+                        }
+                        className="underline font-extrabold text-xs"
+                      >
+                        Track Status
+                      </button>
+                    </div>
+                    {existingRequest.paymentMethod === 'UPI' && existingRequest.status === 'PENDING' && (
+                      <p className="text-xs font-semibold text-[#151515]/85">
+                        Seller notified. Waiting for {listing.ownerName.split(' ')[0]} to verify receipt in their UPI app and confirm the sale.
+                      </p>
+                    )}
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={!isAvailable}
-                    onClick={() => setReqModalOpen(true)}
-                    className="nb-btn w-full bg-[#FF438F] text-white py-3.5 text-base flex items-center justify-center gap-2 min-h-[50px]"
-                  >
-                    <Send className="w-4 h-4" />
-                    {isAvailable ? getPrimaryActionLabel() : `Currently ${listing.availabilityStatus}`}
-                  </button>
+                  <>
+                    {canBuyWithUpi && (
+                      <button
+                        type="button"
+                        onClick={openUpiCheckoutModal}
+                        className="nb-btn w-full bg-[#FFE500] text-[#151515] py-3.5 text-base flex items-center justify-center gap-2 min-h-[52px]"
+                      >
+                        <Smartphone className="w-4 h-4" />
+                        {listing.exchangeType === 'RENT'
+                          ? `Rent Now · Pay via UPI (${formatINR(payableAmount)})`
+                          : `Buy Now · Pay via UPI (${formatINR(payableAmount)})`}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!isAvailable}
+                      onClick={() => setReqModalOpen(true)}
+                      className={`nb-btn w-full py-3.5 text-sm sm:text-base flex items-center justify-center gap-2 min-h-[48px] ${
+                        isAvailable
+                          ? 'bg-[#FF438F] text-white'
+                          : 'bg-[#E5E0D5] text-[#55524B] cursor-not-allowed opacity-80'
+                      }`}
+                    >
+                      <Send className="w-4 h-4" />
+                      {isAvailable
+                        ? getPrimaryActionLabel()
+                        : isSold
+                        ? 'Sold — No Longer Available'
+                        : `Currently ${listing.availabilityStatus}`}
+                    </button>
+                  </>
                 )}
 
                 {!existingRequest && canSwapInsteadOfBuy && listing.exchangeType === 'SELL' && (
@@ -713,6 +979,285 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Buy Using UPI Modal */}
+      {upiModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="nb-card-lg bg-[#FAF7EF] w-full sm:max-w-lg rounded-b-none sm:rounded-3xl p-6 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b-2 border-[#151515]">
+              <h2 className="font-display font-extrabold text-xl flex items-center gap-2 text-[#151515]">
+                <Smartphone className="w-5 h-5 text-[#8954F6]" />
+                {listing.exchangeType === 'RENT' ? 'Rent Using UPI' : 'Buy Using UPI'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setUpiModalOpen(false)}
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center hover:bg-black/5 text-[#151515]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {/* Item & Amount Summary */}
+              <div className="p-4 rounded-2xl bg-[#FFE500] border-2 border-[#151515] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#151515]/75">
+                    Campus Resource
+                  </div>
+                  <div className="font-display font-extrabold text-base text-[#151515] truncate">
+                    {listing.title}
+                  </div>
+                  <div className="text-xs font-bold text-[#151515]/80 mt-0.5">
+                    Seller: {listing.ownerName}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#151515]/75">
+                    Amount
+                  </div>
+                  <div className="font-mono font-extrabold text-2xl text-[#151515] tabular-nums">
+                    {formatINR(payableAmount)}
+                  </div>
+                </div>
+              </div>
+
+              {listing.ownerUpiId ? (
+                <form onSubmit={handleSubmitUpiPurchase} className="space-y-4">
+                  {/* Seller UPI ID Display */}
+                  <div className="p-4 rounded-2xl bg-white border-2 border-[#151515] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#55524B]">
+                          Seller&rsquo;s Saved UPI ID
+                        </div>
+                        <div className="font-mono font-extrabold text-base text-[#151515] mt-0.5 break-all">
+                          {listing.ownerUpiId}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyUpiId}
+                        className="nb-btn bg-[#FAF7EF] text-[#151515] px-3 py-2 text-xs inline-flex items-center gap-1.5 min-h-[38px] shrink-0"
+                      >
+                        {upiCopied ? <Check className="w-3.5 h-3.5 text-[#151515]" /> : <Copy className="w-3.5 h-3.5" />}
+                        {upiCopied ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleLaunchUpiApp}
+                      className="nb-btn w-full bg-[#36DDA5] text-[#151515] py-3 text-sm inline-flex items-center justify-center gap-2 min-h-[46px]"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Pay {formatINR(payableAmount)} via UPI App
+                    </button>
+
+                    {upiIntentOpened && (
+                      <div className="p-2.5 rounded-xl bg-[#36DDA5]/25 border border-[#151515] text-xs font-bold text-[#151515]">
+                        UPI payment app request opened with product name &amp; amount prefilled.
+                        If no UPI app opened on this device, copy the UPI ID above and pay from your phone&rsquo;s UPI app.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Honest Non-Verification & Safety Notice */}
+                  <div className="p-3.5 rounded-xl bg-white border-2 border-[#151515] flex items-start gap-2.5 text-xs text-[#2C2A25]">
+                    <ShieldCheck className="w-4 h-4 text-[#8954F6] shrink-0 mt-0.5" />
+                    <p className="font-semibold leading-relaxed">
+                      <strong>Honest UPI Notice:</strong> Student Stack cannot automatically verify UPI transactions.
+                      Never share your UPI PIN or bank password anywhere. After paying in your UPI app, notify{' '}
+                      {listing.ownerName.split(' ')[0]} below so they can verify receipt in their own UPI app and confirm the sale.
+                    </p>
+                  </div>
+
+                  {listing.exchangeType === 'RENT' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-extrabold uppercase mb-1">Start Date</label>
+                        <input
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          required
+                          className="nb-input w-full px-3 py-2 text-sm font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-extrabold uppercase mb-1">Return Date</label>
+                        <input
+                          type="date"
+                          value={expectedReturnDate}
+                          onChange={(e) => setExpectedReturnDate(e.target.value)}
+                          required
+                          className="nb-input w-full px-3 py-2 text-sm font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase mb-1">
+                      Optional Non-Sensitive Payment Note (e.g., UTR last 4 digits)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={upiReferenceNote}
+                      onChange={(e) => setUpiReferenceNote(e.target.value)}
+                      placeholder="e.g., Paid via GPay · Ref ending 4821 (never enter PIN)"
+                      className="nb-input w-full px-3.5 py-2.5 text-sm font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase mb-1">
+                      Pickup Message to {listing.ownerName.split(' ')[0]}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={upiBuyerMessage}
+                      onChange={(e) => setUpiBuyerMessage(e.target.value)}
+                      required
+                      className="nb-input w-full p-3 text-sm font-medium"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submittingUpi}
+                    className="nb-btn w-full bg-[#FFE500] text-[#151515] py-3.5 text-sm min-h-[48px] inline-flex items-center justify-center gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {submittingUpi
+                      ? 'Recording Purchase Attempt...'
+                      : upiIntentOpened
+                      ? 'I Completed UPI Payment — Notify Seller'
+                      : 'Record UPI Purchase & Notify Seller'}
+                  </button>
+                </form>
+              ) : (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl bg-white border-2 border-[#151515] text-sm font-semibold text-[#2C2A25] space-y-2">
+                    <div className="flex items-center gap-2 font-display font-extrabold text-base text-[#151515]">
+                      <AlertTriangle className="w-5 h-5 text-[#FF438F] shrink-0" />
+                      Seller UPI ID Not Available Yet
+                    </div>
+                    <p className="text-xs leading-relaxed">
+                      {listing.ownerName} hasn&rsquo;t added a UPI ID to their Student Stack profile yet. You can still send a standard purchase request or message them on campus.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUpiModalOpen(false);
+                        setReqModalOpen(true);
+                      }}
+                      className="nb-btn flex-1 bg-[#FFE500] text-[#151515] py-3 text-sm min-h-[46px]"
+                    >
+                      Send Purchase Request
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUpiModalOpen(false);
+                        handleContactSeller();
+                      }}
+                      className="nb-btn flex-1 bg-[#20C5DC] text-[#151515] py-3 text-sm min-h-[46px]"
+                    >
+                      Message Seller
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Seller Mark as Sold Confirmation Modal */}
+      {soldConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+          <div className="nb-card-lg bg-[#FAF7EF] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b-2 border-[#151515]">
+              <h2 className="font-display font-extrabold text-xl flex items-center gap-2 text-[#151515]">
+                <CheckCircle2 className="w-5 h-5 text-[#36DDA5]" />
+                Mark Item as Sold?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSoldConfirmOpen(false)}
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center hover:bg-black/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm font-medium text-[#2C2A25] leading-relaxed">
+              Mark <strong>&ldquo;{listing.title}&rdquo;</strong> as <strong>SOLD</strong>? It will move to your Sold section and will no longer be available for purchase on campus.
+            </p>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setSoldConfirmOpen(false)}
+                className="nb-btn flex-1 bg-white text-[#151515] py-2.5 text-sm min-h-[44px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={markingSold}
+                onClick={handleConfirmMarkSold}
+                className="nb-btn flex-1 bg-[#36DDA5] text-[#151515] py-2.5 text-sm min-h-[44px]"
+              >
+                {markingSold ? 'Updating...' : 'Yes, Mark as Sold'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Seller Delete Confirmation Modal */}
+      {deleteConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+          <div className="nb-card-lg bg-[#FAF7EF] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b-2 border-[#151515]">
+              <h2 className="font-display font-extrabold text-xl flex items-center gap-2 text-[#151515]">
+                <Trash2 className="w-5 h-5 text-[#FF438F]" />
+                Delete Listing?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmOpen(false)}
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center hover:bg-black/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm font-medium text-[#2C2A25] leading-relaxed">
+              Permanently delete <strong>&ldquo;{listing.title}&rdquo;</strong> from your listings? This cannot be undone.
+            </p>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmOpen(false)}
+                className="nb-btn flex-1 bg-white text-[#151515] py-2.5 text-sm min-h-[44px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingListing}
+                onClick={handleConfirmDeleteListing}
+                className="nb-btn flex-1 bg-[#FF438F] text-white py-2.5 text-sm min-h-[44px]"
+              >
+                {deletingListing ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Exchange Request Modal */}
       {reqModalOpen && (
@@ -876,6 +1421,7 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
           </div>
         </div>
       )}
+
       {/* Swap Instead of Buy Modal */}
       {swapModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -978,3 +1524,4 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
     </div>
   );
 };
+

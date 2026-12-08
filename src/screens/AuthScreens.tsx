@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
-  HardDrive,
   Leaf,
   Lock,
   Mail,
@@ -114,7 +113,7 @@ export const WelcomeScreen: React.FC<{ onContinue: () => void }> = ({ onContinue
                 <ArrowRight className="w-5 h-5" />
               </button>
               <span className="text-xs font-bold text-[#151515]/80 px-2">
-                6 exchange modes · On-device storage · StackMate AI
+                6 exchange modes · Campus UPI & Swaps · StackMate AI
               </span>
             </div>
           </div>
@@ -346,8 +345,8 @@ export const LoginScreen: React.FC<{
             </h1>
             <p className="text-sm text-[#4B4840] mt-2">
               {authMode === 'login'
-                ? 'Sign in with your registered local account or a demo campus account to explore, borrow, or list academic gear.'
-                : 'Register once on this device — your account, listings, requests, and messages stay saved locally.'}
+                ? 'Sign in with your student account or a demo campus account to explore, borrow, or list academic gear.'
+                : 'Create your student account — your listings, requests, saved items, and messages stay saved across sessions.'}
             </p>
           </div>
 
@@ -526,11 +525,10 @@ export const LoginScreen: React.FC<{
           </form>
 
           <div className="mt-5 pt-4 border-t-2 border-[#151515]/10 text-xs text-[#55524B] flex items-start gap-2">
-            <HardDrive className="w-4 h-4 shrink-0 text-[#8954F6] mt-0.5" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#36DDA5] mt-0.5" />
             <span>
-              <strong>100% Local On-Device Database:</strong> Registered accounts, listings,
-              requests, saved items, and messages are stored securely on this device and remain
-              available after closing and reopening the app — no cloud server required.
+              <strong>Persistent Campus Workspace:</strong> Your account, listings, requests,
+              saved items, and messages stay saved automatically between sessions.
             </span>
           </div>
         </div>
@@ -546,7 +544,7 @@ export const LoginScreen: React.FC<{
               Tap to Sign In Instantly
             </h2>
             <p className="text-xs font-semibold text-[#151515]/80 mt-1">
-              Validates credentials against the local on-device database and opens the dashboard.
+              Sign in directly with a demo campus account to explore the marketplace.
             </p>
 
             <div className="mt-4 space-y-2.5">
@@ -572,7 +570,7 @@ export const LoginScreen: React.FC<{
             {registeredLocalAccounts.length > 0 && (
               <div className="mt-5 pt-4 border-t-2 border-[#151515]/20">
                 <div className="text-xs font-extrabold uppercase tracking-wide text-[#151515] mb-2">
-                  Registered on This Device ({registeredLocalAccounts.length})
+                  Saved Student Accounts ({registeredLocalAccounts.length})
                 </div>
                 <div className="space-y-2">
                   {registeredLocalAccounts.map((acc) => (

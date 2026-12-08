@@ -334,8 +334,10 @@ export default function App() {
           <UserProfileScreen
             profileId={currentTarget.profileId ?? user.id}
             currentUser={user}
+            onUserUpdated={setUser}
             onNavigate={navigate}
             onToggleSave={handleToggleSave}
+            onToast={addToast}
           />
         );
       case 'edit-profile':

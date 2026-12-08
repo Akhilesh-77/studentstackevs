@@ -52,7 +52,7 @@ const SCREEN_TITLES: Partial<Record<ScreenName, string>> = {
   profile: 'Profile',
   'edit-profile': 'Edit Profile',
   notifications: 'Notifications',
-  history: 'Exchange History',
+  history: 'My Activity',
   sustainability: 'Sustainability',
   stackmate: 'StackMate AI',
   admin: 'Admin Dashboard',
