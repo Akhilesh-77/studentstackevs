@@ -1,0 +1,6 @@
+{
+  "name": "Student Stack",
+  "description": "Share More. Waste Less. A vibrant campus resource exchange platform where students buy, sell, rent, borrow, exchange, and donate academic gear for SDG 12 responsible consumption.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
