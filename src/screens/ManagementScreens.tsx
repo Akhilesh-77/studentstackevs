@@ -6,6 +6,7 @@ import {
   PauseCircle,
   PlayCircle,
   Plus,
+  Repeat,
   Star,
   Trash2,
   X,
@@ -458,6 +459,39 @@ export const RequestsScreen: React.FC<{
                     </div>
                   )}
                 </div>
+
+                {req.offered_item_title && (
+                  <div className="p-3 rounded-xl bg-[#36DDA5]/25 border-2 border-[#151515] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {req.offered_listing_image && (
+                        <div className="w-12 h-12 rounded-lg overflow-hidden border-2 border-[#151515] shrink-0">
+                          <SafeImage src={req.offered_listing_image} alt={req.offered_item_title} />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wide text-[#151515] inline-flex items-center gap-1">
+                          <Repeat className="w-3 h-3 text-[#8954F6]" />
+                          Swap Offer{req.proposed_price && req.proposed_price > 0 ? ` + ${formatINR(req.proposed_price)} top-up` : ' (Pure Swap)'}
+                        </div>
+                        {req.offered_listing_id ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigate({ screen: 'listing-details', listingId: req.offered_listing_id! })
+                            }
+                            className="font-display font-extrabold text-sm text-left hover:underline block truncate"
+                          >
+                            {req.offered_item_title}
+                          </button>
+                        ) : (
+                          <div className="font-display font-extrabold text-sm truncate">
+                            {req.offered_item_title}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {req.message && (
                   <p className="text-sm bg-[#FAF7EF] border-2 border-[#151515]/20 rounded-xl p-3 font-medium">

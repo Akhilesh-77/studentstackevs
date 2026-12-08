@@ -27,14 +27,14 @@ const DEMO_USERS = [
     email: 'student1@rvc.edu.in',
     password: 'Student@12345',
     role: 'STUDENT',
-    color: 'bg-[#36DDA5]',
+    color: 'bg-[#36DDA5] text-[#151515]',
   },
   {
     label: 'Student 2 · Diya (CSE)',
     email: 'student2@rvc.edu.in',
     password: 'Student@12345',
     role: 'STUDENT',
-    color: 'bg-[#20C5DC]',
+    color: 'bg-[#20C5DC] text-[#151515]',
   },
   {
     label: 'Student 3 · Rohan (EEE)',
@@ -48,7 +48,7 @@ const DEMO_USERS = [
     email: 'admin@rvc.edu.in',
     password: 'Admin@12345',
     role: 'ADMIN',
-    color: 'bg-[#FFE500]',
+    color: 'bg-[#FFE500] text-[#151515]',
   },
 ];
 
@@ -477,7 +477,7 @@ export const LoginScreen: React.FC<{
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-[#FAF7EF]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#151515] hover:bg-[#FAF7EF]"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -538,7 +538,7 @@ export const LoginScreen: React.FC<{
         {/* Right: One-Tap Demo Accounts + Saved Registered Accounts */}
         <div className="lg:col-span-5 nb-card-lg bg-[#FFE500] p-6 sm:p-7 flex flex-col justify-between gap-5">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide bg-white border-2 border-[#151515] px-3 py-1 rounded-xl shadow-[2px_2px_0px_#151515]">
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide bg-white text-[#151515] border-2 border-[#151515] px-3 py-1 rounded-xl shadow-[2px_2px_0px_#151515]">
               <Users className="w-3.5 h-3.5" />
               Quick Demo Access
             </div>

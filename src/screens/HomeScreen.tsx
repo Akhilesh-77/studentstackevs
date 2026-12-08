@@ -50,7 +50,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       setLoading(true);
       try {
         const [allRes, recRes] = await Promise.all([
-          apiFetch<{ listings: Listing[] }>('/api/listings?availability=AVAILABLE&limit=40'),
+          apiFetch<{ listings: Listing[] }>('/api/listings?availability=AVAILABLE&limit=80'),
           apiFetch<{ listings: Listing[] }>('/api/ai/recommendations'),
         ]);
         if (!active) return;
@@ -189,7 +189,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             label: 'My Listings',
             value: summary?.totalListings ?? 0,
             sub: `${summary?.activeListings ?? 0} active`,
-            bg: 'bg-white',
+            bg: 'bg-white text-[#151515]',
             screen: 'my-listings' as const,
           },
           {
@@ -203,14 +203,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             label: 'Accepted',
             value: summary?.acceptedRequests ?? 0,
             sub: 'In progress',
-            bg: 'bg-[#20C5DC]',
+            bg: 'bg-[#20C5DC] text-[#151515]',
             screen: 'my-requests' as const,
           },
           {
             label: 'Completed',
             value: summary?.completedExchanges ?? 0,
             sub: 'Resources reused',
-            bg: 'bg-[#36DDA5]',
+            bg: 'bg-[#36DDA5] text-[#151515]',
             screen: 'history' as const,
           },
           {
@@ -227,11 +227,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             onClick={() => onNavigate({ screen: card.screen })}
             className={`nb-card-interactive p-4 text-left flex flex-col justify-between ${card.bg}`}
           >
-            <div className="text-xs font-extrabold opacity-85">{card.label}</div>
+            <div className="text-xs font-extrabold opacity-90">{card.label}</div>
             <div className="font-mono font-bold text-3xl tabular-nums mt-2 leading-none">
               {card.value}
             </div>
-            <div className="text-[11px] font-bold opacity-80 mt-1.5">{card.sub}</div>
+            <div className="text-[11px] font-bold opacity-85 mt-1.5">{card.sub}</div>
           </button>
         ))}
       </section>
@@ -315,8 +315,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         <div className="lg:col-span-7 nb-card bg-[#36DDA5] p-6 sm:p-7 flex flex-col justify-between">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase bg-white border-2 border-[#151515] px-3 py-1 rounded-xl">
-              <Leaf className="w-3.5 h-3.5" />
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase bg-white text-[#151515] border-2 border-[#151515] px-3 py-1 rounded-xl">
+              <Leaf className="w-3.5 h-3.5 text-[#151515]" />
               SDG 12 · Responsible Consumption
             </div>
             <h3 className="font-display font-extrabold text-2xl sm:text-3xl mt-3 text-[#151515]">

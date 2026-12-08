@@ -12,6 +12,7 @@
     font-family: var(--font-sans);
     background-color: #FAF7EF;
     color: #151515;
+    color-scheme: light;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
   }
@@ -28,74 +29,124 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #6E6A60;
+    opacity: 1;
+  }
 }
 
-.nb-card {
-  background-color: #FFFFFF;
-  border: 2.5px solid #151515;
-  border-radius: 1.25rem;
-  box-shadow: 4px 4px 0px #151515;
-}
+/*
+ * Wrapped in @layer components so Tailwind v4 utility classes
+ * (e.g. bg-[#FF438F], bg-[#8954F6], bg-[#FFE500], text-white)
+ * cleanly override the default white surface and dark ink.
+ */
+@layer components {
+  .nb-card {
+    background-color: #FFFFFF;
+    color: #151515;
+    border: 2.5px solid #151515;
+    border-radius: 1.25rem;
+    box-shadow: 4px 4px 0px #151515;
+  }
 
-.nb-card-lg {
-  background-color: #FFFFFF;
-  border: 3px solid #151515;
-  border-radius: 1.75rem;
-  box-shadow: 6px 6px 0px #151515;
-}
+  .nb-card-lg {
+    background-color: #FFFFFF;
+    color: #151515;
+    border: 3px solid #151515;
+    border-radius: 1.75rem;
+    box-shadow: 6px 6px 0px #151515;
+  }
 
-.nb-card-interactive {
-  background-color: #FFFFFF;
-  border: 2.5px solid #151515;
-  border-radius: 1.25rem;
-  box-shadow: 4px 4px 0px #151515;
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
-}
+  .nb-card-interactive {
+    background-color: #FFFFFF;
+    color: #151515;
+    border: 2.5px solid #151515;
+    border-radius: 1.25rem;
+    box-shadow: 4px 4px 0px #151515;
+    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
 
-.nb-card-interactive:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: 6px 6px 0px #151515;
-}
+  .nb-card-interactive:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: 6px 6px 0px #151515;
+  }
 
-.nb-card-interactive:active {
-  transform: translate(2px, 2px);
-  box-shadow: 1px 1px 0px #151515;
-}
+  .nb-card-interactive:active {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0px #151515;
+  }
 
-.nb-btn {
-  border: 2.5px solid #151515;
-  border-radius: 0.9rem;
-  box-shadow: 3px 3px 0px #151515;
-  font-weight: 700;
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1);
-}
+  .nb-btn {
+    color: #151515;
+    border: 2.5px solid #151515;
+    border-radius: 0.9rem;
+    box-shadow: 3px 3px 0px #151515;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
 
-.nb-btn:hover:not(:disabled) {
-  transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0px #151515;
-}
+  .nb-btn:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0px #151515;
+  }
 
-.nb-btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
-  box-shadow: 0px 0px 0px #151515;
-}
+  .nb-btn:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 0px 0px 0px #151515;
+  }
 
-.nb-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
+  .nb-btn:focus-visible {
+    outline: 3px solid #8954F6;
+    outline-offset: 2px;
+  }
 
-.nb-input {
-  border: 2.5px solid #151515;
-  border-radius: 0.9rem;
-  background-color: #FFFFFF;
-  color: #151515;
-  transition: box-shadow 140ms ease;
-}
+  .nb-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
 
-.nb-input:focus {
-  outline: none;
-  box-shadow: 3px 3px 0px #FFE500, 0 0 0 2px #151515;
+  .nb-input {
+    border: 2.5px solid #151515;
+    border-radius: 0.9rem;
+    background-color: #FFFFFF;
+    color: #151515;
+    transition: box-shadow 140ms ease;
+  }
+
+  .nb-input:focus {
+    outline: none;
+    box-shadow: 3px 3px 0px #FFE500, 0 0 0 2px #151515;
+  }
+
+  select.nb-input {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 2.35rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23151515' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem 1rem;
+  }
+
+  select.nb-input option {
+    background-color: #FFFFFF;
+    color: #151515;
+  }
+
+  /* Isolated dark developer-tool color scheme for the Database Explorer */
+  .db-explorer-root {
+    color-scheme: dark;
+    background-color: #0D1117;
+    color: #E6EDF3;
+  }
+
+  .db-explorer-root input::placeholder,
+  .db-explorer-root textarea::placeholder {
+    color: #7D8590;
+  }
 }
 
 /* Subtle decorative float for auth/welcome geometric shapes */

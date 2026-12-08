@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ImagePlus, Sparkles, Trash2, Upload } from 'lucide-react';
-import type { Category, ExchangeType, ItemCondition, Listing, NavigationTarget, User } from '../types';
-import { apiFetch, uploadImages } from '../lib/api';
+import { ArrowLeft, BadgeIndianRupee, Check, ImagePlus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
+import type { Category, ExchangeType, FairPriceSuggestion, ItemCondition, Listing, NavigationTarget, User } from '../types';
+import { apiFetch, formatINR, uploadImages } from '../lib/api';
 import { SafeImage } from '../components/BrandUI';
 
 interface ListingFormProps {
@@ -31,6 +31,8 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
+  const [pricingAi, setPricingAi] = useState(false);
+  const [fairPrice, setFairPrice] = useState<FairPriceSuggestion | null>(null);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -135,6 +137,56 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
     } finally {
       setGeneratingAi(false);
     }
+  };
+
+  const handleSuggestFairPrice = async () => {
+    if (title.trim().length < 2) {
+      onToast('Enter an item title first so Fair Price AI can benchmark it.', 'info');
+      return;
+    }
+    if (exchangeType !== 'SELL' && exchangeType !== 'RENT') {
+      return;
+    }
+    setPricingAi(true);
+    try {
+      const selectedCat = categories.find((c) => String(c.id) === categoryId)?.name || '';
+      const res = await apiFetch<{ suggestion: FairPriceSuggestion }>('/api/ai/fair-price', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: title.trim(),
+          categoryId: Number(categoryId) || undefined,
+          category: selectedCat,
+          condition,
+          exchangeType,
+          rentalDuration,
+          description: description.trim() || aiFeatures.trim(),
+          branch,
+        }),
+      });
+      setFairPrice(res.suggestion);
+      if (exchangeType === 'RENT') {
+        setRentalPrice(String(res.suggestion.suggestedPrice));
+      } else {
+        setPrice(String(res.suggestion.suggestedPrice));
+      }
+      onToast(
+        `Fair Price AI suggested ${formatINR(res.suggestion.suggestedPrice)} — edit freely anytime!`,
+        'success'
+      );
+    } catch (err: any) {
+      onToast(err.message || 'Could not calculate fair price.', 'error');
+    } finally {
+      setPricingAi(false);
+    }
+  };
+
+  const applySuggestedAmount = (amount: number) => {
+    if (exchangeType === 'RENT') {
+      setRentalPrice(String(amount));
+    } else {
+      setPrice(String(amount));
+    }
+    onToast(`Applied ${formatINR(amount)} to your listing price.`, 'info');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -322,6 +374,111 @@ export const ListingFormScreen: React.FC<ListingFormProps> = ({
             />
           </div>
         </div>
+
+        {/* Fair Price AI Assistant (for SELL and RENT) */}
+        {(exchangeType === 'SELL' || exchangeType === 'RENT') && (
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#FFE500]/35 border-2 border-[#151515] shadow-[4px_4px_0px_#151515] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="font-display font-extrabold text-sm sm:text-base flex items-center gap-1.5 text-[#151515]">
+                  <BadgeIndianRupee className="w-4 h-4 text-[#151515]" />
+                  Fair Price AI
+                  <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-[#151515] text-[#FFE500]">
+                    {exchangeType === 'RENT' ? 'Rental Rate' : 'Resale Value'}
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-[#2C2A25] mt-0.5">
+                  Get a student-fair price estimate from item name, condition, category &amp; live campus comparables. You can edit the price anytime.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={pricingAi}
+                onClick={handleSuggestFairPrice}
+                className="nb-btn bg-[#FFE500] text-[#151515] px-4 py-2.5 text-xs inline-flex items-center justify-center gap-1.5 min-h-[42px] whitespace-nowrap shrink-0"
+              >
+                {pricingAi ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {pricingAi ? 'Calculating...' : fairPrice ? 'Recalculate Fair Price' : 'Suggest Fair Price'}
+              </button>
+            </div>
+
+            {fairPrice && (
+              <div className="p-4 rounded-xl bg-white border-2 border-[#151515] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#55524B]">
+                      Recommended Fair Price ({fairPrice.unitLabel})
+                    </div>
+                    <div className="flex items-baseline gap-2.5 mt-0.5">
+                      <span className="font-mono font-extrabold text-2xl text-[#151515] tabular-nums">
+                        {formatINR(fairPrice.suggestedPrice)}
+                      </span>
+                      <span className="text-xs font-mono font-bold text-[#55524B]">
+                        Fair range: {formatINR(fairPrice.minPrice)} – {formatINR(fairPrice.maxPrice)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold px-2.5 py-1 rounded-lg border-2 border-[#151515] bg-[#36DDA5] text-[#151515]">
+                      {fairPrice.confidence} Confidence
+                    </span>
+                    <span className="text-[11px] font-extrabold px-2.5 py-1 rounded-lg border-2 border-[#151515] bg-[#FAF7EF] text-[#151515]">
+                      {fairPrice.source === 'gemini-ai' ? 'Gemini AI' : 'Campus Benchmark'}
+                      {fairPrice.comparableCount > 0 ? ` · ${fairPrice.comparableCount} comps` : ''}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs font-semibold text-[#2C2A25] leading-relaxed">
+                  {fairPrice.reasoning}
+                </p>
+
+                {fairPrice.fallbackReason && (
+                  <p className="text-[11px] font-semibold text-[#55524B] bg-[#FAF7EF] border border-[#151515]/25 rounded-lg px-2.5 py-1.5">
+                    Note: {fairPrice.fallbackReason}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => applySuggestedAmount(fairPrice.minPrice)}
+                    className="px-3 py-1.5 rounded-lg border-2 border-[#151515] bg-[#FAF7EF] hover:bg-[#36DDA5]/40 text-xs font-extrabold font-mono min-h-[36px]"
+                  >
+                    Quick Sale: {formatINR(fairPrice.minPrice)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySuggestedAmount(fairPrice.suggestedPrice)}
+                    className="px-3 py-1.5 rounded-lg border-2 border-[#151515] bg-[#FFE500] text-[#151515] text-xs font-extrabold font-mono inline-flex items-center gap-1 min-h-[36px]"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Use Fair: {formatINR(fairPrice.suggestedPrice)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySuggestedAmount(fairPrice.maxPrice)}
+                    className="px-3 py-1.5 rounded-lg border-2 border-[#151515] bg-[#FAF7EF] hover:bg-[#20C5DC]/30 text-xs font-extrabold font-mono min-h-[36px]"
+                  >
+                    Top Value: {formatINR(fairPrice.maxPrice)}
+                  </button>
+                </div>
+
+                {fairPrice.tips.length > 0 && (
+                  <ul className="text-[11px] font-medium text-[#55524B] space-y-1 pt-1 border-t border-[#151515]/15">
+                    {fairPrice.tips.map((tip, idx) => (
+                      <li key={idx}>• {tip}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Price / Rental / Condition / Qty */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

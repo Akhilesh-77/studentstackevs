@@ -4,17 +4,27 @@ import {
   BadgeCheck,
   Bookmark,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Flag,
   MapPin,
   MessageSquare,
+  Plus,
+  Repeat,
   Send,
   Star,
   X,
 } from 'lucide-react';
 import type { Listing, NavigationTarget, User } from '../types';
-import { apiFetch, formatRelativeDate } from '../lib/api';
+import { apiFetch, formatINR, formatRelativeDate } from '../lib/api';
 import { ExchangeBadge, getPriceDisplay, SafeImage } from '../components/BrandUI';
+
+interface SwapMatchListing extends Listing {
+  matchScore: number;
+  matchReason: string;
+  estimatedDelta?: number;
+}
 
 interface ListingDetailsProps {
   listingId: number;
@@ -55,6 +65,17 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
   const [reportDetails, setReportDetails] = useState('');
   const [submittingReport, setSubmittingReport] = useState(false);
 
+  // Swap Instead of Buy state
+  const [mySwapItems, setMySwapItems] = useState<SwapMatchListing[]>([]);
+  const [campusSwapIdeas, setCampusSwapIdeas] = useState<SwapMatchListing[]>([]);
+  const [loadingSwaps, setLoadingSwaps] = useState(false);
+  const [swapModalOpen, setSwapModalOpen] = useState(false);
+  const [selectedSwapListingId, setSelectedSwapListingId] = useState<string>('');
+  const [customSwapItemTitle, setCustomSwapItemTitle] = useState('');
+  const [swapCashTopUp, setSwapCashTopUp] = useState('0');
+  const [swapMessage, setSwapMessage] = useState('');
+  const [submittingSwap, setSubmittingSwap] = useState(false);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -88,6 +109,34 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listingId]);
+
+  useEffect(() => {
+    if (!listing) return;
+    if (listing.ownerId === user.id) return;
+    if (listing.exchangeType !== 'SELL' && listing.exchangeType !== 'EXCHANGE') return;
+    let active = true;
+    setLoadingSwaps(true);
+    apiFetch<{ mySwapItems: SwapMatchListing[]; suggestedCampusSwaps: SwapMatchListing[] }>(
+      `/api/listings/${listing.id}/swap-matches`
+    )
+      .then((res) => {
+        if (!active) return;
+        setMySwapItems(res.mySwapItems || []);
+        setCampusSwapIdeas(res.suggestedCampusSwaps || []);
+      })
+      .catch(() => {
+        if (active) {
+          setMySwapItems([]);
+          setCampusSwapIdeas([]);
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingSwaps(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listing?.id, listing?.ownerId, listing?.exchangeType, user.id]);
 
   if (loading) {
     return (
@@ -195,7 +244,61 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
     }
   };
 
+  const openSwapModalWith = (item?: SwapMatchListing) => {
+    if (item) {
+      setSelectedSwapListingId(String(item.id));
+      setCustomSwapItemTitle('');
+      setSwapCashTopUp(String(item.estimatedDelta && item.estimatedDelta > 0 ? item.estimatedDelta : 0));
+      setSwapMessage(
+        `Hi ${listing.ownerName.split(' ')[0]}! Would you be open to swapping my "${item.title}" for your "${listing.title}" instead of a cash purchase?`
+      );
+    } else {
+      setSelectedSwapListingId(mySwapItems.length > 0 ? String(mySwapItems[0].id) : 'custom');
+      setCustomSwapItemTitle('');
+      setSwapCashTopUp('0');
+      setSwapMessage(
+        `Hi ${listing.ownerName.split(' ')[0]}! I'd love to propose an item swap for your "${listing.title}" on campus.`
+      );
+    }
+    setSwapModalOpen(true);
+  };
+
+  const handleSubmitSwap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const isCustom = selectedSwapListingId === 'custom' || !selectedSwapListingId;
+    if (isCustom && customSwapItemTitle.trim().length < 3) {
+      onToast('Please enter the name of the academic item you want to swap.', 'error');
+      return;
+    }
+    setSubmittingSwap(true);
+    try {
+      const res = await apiFetch<{ id: number; status: string }>('/api/requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          listingId: listing.id,
+          requestType: 'EXCHANGE',
+          offeredListingId: isCustom ? undefined : Number(selectedSwapListingId),
+          offeredItemTitle: isCustom ? customSwapItemTitle.trim() : undefined,
+          proposedPrice: Math.max(0, Number(swapCashTopUp) || 0),
+          message: swapMessage.trim(),
+        }),
+      });
+      setExistingRequest(res);
+      setSwapModalOpen(false);
+      onToast('Swap proposal sent to the owner! Track it in My Requests.', 'success');
+      onRefreshSummary();
+    } catch (err: any) {
+      onToast(err.message || 'Could not send swap proposal.', 'error');
+    } finally {
+      setSubmittingSwap(false);
+    }
+  };
+
   const photos = listing.images.length > 0 ? listing.images : [null];
+  const canSwapInsteadOfBuy =
+    !isOwner &&
+    isAvailable &&
+    (listing.exchangeType === 'SELL' || listing.exchangeType === 'EXCHANGE');
 
   return (
     <div className="space-y-6">
@@ -237,13 +340,36 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Photo Gallery */}
         <div className="lg:col-span-7 space-y-3">
-          <div className="nb-card-lg overflow-hidden bg-white aspect-[4/3]">
+          <div className="nb-card-lg overflow-hidden bg-white aspect-[4/3] relative">
             <SafeImage
               src={photos[activeImg]}
-              alt={listing.title}
+              alt={`${listing.title} — view ${activeImg + 1}`}
               fallbackColor={listing.categoryColor}
               className="w-full h-full object-cover"
             />
+            {photos.length > 1 && (
+              <>
+                <span className="absolute top-3 left-3 bg-[#151515]/90 text-[#FFE500] font-mono text-xs font-bold px-2.5 py-1 rounded-lg border border-[#FFE500]/40">
+                  Photo {activeImg + 1} / {photos.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Previous photo"
+                  onClick={() => setActiveImg((prev) => (prev - 1 + photos.length) % photos.length)}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-white/95 text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0px_#151515] flex items-center justify-center hover:bg-[#FFE500]"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next photo"
+                  onClick={() => setActiveImg((prev) => (prev + 1) % photos.length)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-white/95 text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0px_#151515] flex items-center justify-center hover:bg-[#FFE500]"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
           </div>
           {photos.length > 1 && (
             <div className="flex gap-2.5 overflow-x-auto pb-1">
@@ -252,13 +378,14 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
                   key={i}
                   type="button"
                   onClick={() => setActiveImg(i)}
-                  className={`w-20 h-16 rounded-xl overflow-hidden border-2 shrink-0 ${
+                  aria-label={`View photo ${i + 1}`}
+                  className={`w-24 h-18 rounded-xl overflow-hidden border-2 shrink-0 transition-all ${
                     activeImg === i
-                      ? 'border-[#151515] shadow-[3px_3px_0px_#FFE500]'
-                      : 'border-[#151515]/30 opacity-75'
+                      ? 'border-[#151515] shadow-[3px_3px_0px_#FFE500] opacity-100'
+                      : 'border-[#151515]/30 opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <SafeImage src={img} alt={`${listing.title} photo ${i + 1}`} />
+                  <SafeImage src={img} alt={`${listing.title} angle ${i + 1}`} />
                 </button>
               ))}
             </div>
@@ -311,6 +438,142 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Swap Instead of Buy Module */}
+          {canSwapInsteadOfBuy && (
+            <div className="nb-card bg-[#36DDA5]/25 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide bg-[#36DDA5] text-[#151515] border-2 border-[#151515] px-2.5 py-0.5 rounded-lg">
+                    <Repeat className="w-3.5 h-3.5" />
+                    Swap Instead of Buy · SDG 12
+                  </div>
+                  <h2 className="font-display font-extrabold text-xl text-[#151515] mt-2">
+                    Exchange an Academic Item Instead of Paying Cash
+                  </h2>
+                  <p className="text-xs sm:text-sm font-medium text-[#2C2A25] mt-0.5">
+                    Offer one of your available resources to {listing.ownerName.split(' ')[0]} and keep campus gear circulating.
+                  </p>
+                </div>
+                {!existingRequest && (
+                  <button
+                    type="button"
+                    onClick={() => openSwapModalWith()}
+                    className="nb-btn bg-[#8954F6] text-white px-4 py-2.5 text-xs inline-flex items-center gap-1.5 min-h-[42px] shrink-0"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    Propose a Swap
+                  </button>
+                )}
+              </div>
+
+              {loadingSwaps ? (
+                <div className="p-4 rounded-xl bg-white border-2 border-[#151515] text-xs font-bold animate-pulse">
+                  Matching your available resources for swap...
+                </div>
+              ) : mySwapItems.length > 0 ? (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-extrabold uppercase tracking-wide text-[#151515]">
+                    Your Available Items You Can Offer ({mySwapItems.length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {mySwapItems.slice(0, 4).map((item) => {
+                      const itemPrice = getPriceDisplay(item);
+                      return (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-2xl bg-white border-2 border-[#151515] shadow-[3px_3px_0px_#151515] flex flex-col justify-between gap-2.5"
+                        >
+                          <div className="flex gap-3 min-w-0">
+                            <div className="w-16 h-16 rounded-xl overflow-hidden border-2 border-[#151515] shrink-0">
+                              <SafeImage src={item.images[0]} alt={item.title} fallbackColor={item.categoryColor} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-extrabold uppercase text-[#8954F6]">
+                                {item.matchReason}
+                              </div>
+                              <div className="font-display font-extrabold text-sm leading-snug line-clamp-2">
+                                {item.title}
+                              </div>
+                              <div className="text-xs font-mono font-bold text-[#55524B] mt-0.5">
+                                {itemPrice.main} · {item.condition}
+                              </div>
+                            </div>
+                          </div>
+                          {!existingRequest && (
+                            <button
+                              type="button"
+                              onClick={() => openSwapModalWith(item)}
+                              className="nb-btn w-full bg-[#FFE500] text-[#151515] py-2 text-xs inline-flex items-center justify-center gap-1.5 min-h-[38px]"
+                            >
+                              <Repeat className="w-3.5 h-3.5" />
+                              Offer This in Swap
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-white border-2 border-[#151515] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="font-display font-extrabold text-sm">
+                      No active listings of your own yet
+                    </div>
+                    <p className="text-xs font-medium text-[#55524B] mt-0.5">
+                      You can still propose a custom swap item directly or list unused gear in 30 seconds.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    {!existingRequest && (
+                      <button
+                        type="button"
+                        onClick={() => openSwapModalWith()}
+                        className="nb-btn bg-[#FFE500] px-3.5 py-2 text-xs min-h-[38px]"
+                      >
+                        Propose Custom Swap
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate({ screen: 'create-listing' })}
+                      className="nb-btn bg-[#36DDA5] px-3.5 py-2 text-xs inline-flex items-center gap-1 min-h-[38px]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      List Item
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {campusSwapIdeas.length > 0 && (
+                <div className="space-y-2 pt-2 border-t-2 border-[#151515]/15">
+                  <div className="text-xs font-extrabold uppercase tracking-wide text-[#55524B]">
+                    Or Explore Free / Swap-Friendly Alternatives on Campus
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {campusSwapIdeas.slice(0, 2).map((alt) => (
+                      <button
+                        key={alt.id}
+                        type="button"
+                        onClick={() => onNavigate({ screen: 'listing-details', listingId: alt.id })}
+                        className="p-2.5 rounded-xl bg-white border-2 border-[#151515] hover:bg-[#FFE500]/30 text-left flex items-center gap-3 transition-colors"
+                      >
+                        <div className="w-12 h-12 rounded-lg overflow-hidden border border-[#151515] shrink-0">
+                          <SafeImage src={alt.images[0]} alt={alt.title} />
+                        </div>
+                        <div className="min-w-0">
+                          <ExchangeBadge type={alt.exchangeType} compact />
+                          <div className="font-display font-bold text-xs truncate mt-1">{alt.title}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right: Contiguous Action & Seller Module */}
@@ -386,6 +649,17 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
                   >
                     <Send className="w-4 h-4" />
                     {isAvailable ? getPrimaryActionLabel() : `Currently ${listing.availabilityStatus}`}
+                  </button>
+                )}
+
+                {!existingRequest && canSwapInsteadOfBuy && listing.exchangeType === 'SELL' && (
+                  <button
+                    type="button"
+                    onClick={() => openSwapModalWith()}
+                    className="nb-btn w-full bg-[#36DDA5] text-[#151515] py-3 text-sm flex items-center justify-center gap-2 min-h-[46px]"
+                  >
+                    <Repeat className="w-4 h-4" />
+                    Swap Instead of Buy
                   </button>
                 )}
 
@@ -597,6 +871,105 @@ export const ListingDetailsScreen: React.FC<ListingDetailsProps> = ({
                 className="nb-btn w-full bg-[#FF438F] text-white py-3 text-sm min-h-[46px]"
               >
                 {submittingReport ? 'Submitting...' : 'Submit Report to Admin'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Swap Instead of Buy Modal */}
+      {swapModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="nb-card-lg bg-[#FAF7EF] w-full sm:max-w-lg rounded-b-none sm:rounded-3xl p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b-2 border-[#151515]">
+              <h2 className="font-display font-extrabold text-xl flex items-center gap-2">
+                <Repeat className="w-5 h-5 text-[#8954F6]" />
+                Propose a Campus Swap
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSwapModalOpen(false)}
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center hover:bg-black/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitSwap} className="mt-4 space-y-4">
+              <div className="p-3.5 rounded-xl bg-white border-2 border-[#151515] text-sm font-bold">
+                Swapping for: {listing.title}{' '}
+                {listing.price > 0 && (
+                  <span className="font-mono text-[#8954F6]">({formatINR(listing.price)})</span>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase mb-1.5">
+                  Choose Item You Are Offering *
+                </label>
+                <select
+                  value={selectedSwapListingId}
+                  onChange={(e) => setSelectedSwapListingId(e.target.value)}
+                  className="nb-input w-full px-3.5 py-2.5 text-sm font-semibold min-h-[44px]"
+                >
+                  {mySwapItems.map((item) => (
+                    <option key={item.id} value={String(item.id)}>
+                      {item.title} ({item.price > 0 ? formatINR(item.price) : item.exchangeType} · {item.condition})
+                    </option>
+                  ))}
+                  <option value="custom">+ Offer another unlisted academic item</option>
+                </select>
+              </div>
+
+              {(selectedSwapListingId === 'custom' || !selectedSwapListingId) && (
+                <div>
+                  <label className="block text-xs font-extrabold uppercase mb-1">
+                    Your Item Name &amp; Condition *
+                  </label>
+                  <input
+                    type="text"
+                    value={customSwapItemTitle}
+                    onChange={(e) => setCustomSwapItemTitle(e.target.value)}
+                    required
+                    placeholder="e.g., ESP32 DevKit + Breadboard (Like New)"
+                    className="nb-input w-full px-3.5 py-2.5 text-sm font-semibold"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase mb-1">
+                  Optional Cash Top-Up (₹) — leave 0 for pure swap
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={swapCashTopUp}
+                  onChange={(e) => setSwapCashTopUp(e.target.value)}
+                  className="nb-input w-full px-3.5 py-2.5 text-sm font-mono font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase mb-1">
+                  Message to {listing.ownerName}
+                </label>
+                <textarea
+                  rows={3}
+                  value={swapMessage}
+                  onChange={(e) => setSwapMessage(e.target.value)}
+                  required
+                  placeholder="Explain why this swap works well and where you can meet on campus..."
+                  className="nb-input w-full p-3.5 text-sm font-medium"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingSwap}
+                className="nb-btn w-full bg-[#36DDA5] text-[#151515] py-3.5 text-sm min-h-[48px] inline-flex items-center justify-center gap-2"
+              >
+                <Repeat className="w-4 h-4" />
+                {submittingSwap ? 'Sending Swap Proposal...' : 'Send Swap Proposal'}
               </button>
             </form>
           </div>

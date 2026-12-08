@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Bell,
   CheckCheck,
+  Database,
   Edit3,
   LogOut,
   MapPin,
@@ -92,7 +93,7 @@ export const UserProfileScreen: React.FC<{
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-display font-extrabold text-2xl sm:text-3xl">{profile.fullName}</h1>
               {profile.verifiedEmail && (
-                <span className="inline-flex items-center gap-1 text-xs font-extrabold bg-[#36DDA5] border-2 border-[#151515] px-2.5 py-0.5 rounded-xl">
+                <span className="inline-flex items-center gap-1 text-xs font-extrabold bg-[#36DDA5] text-[#151515] border-2 border-[#151515] px-2.5 py-0.5 rounded-xl">
                   <BadgeCheck className="w-3.5 h-3.5" />
                   Verified RV Email
                 </span>
@@ -193,6 +194,18 @@ export const UserProfileScreen: React.FC<{
           </div>
         )}
       </section>
+      {/* Discreet bottom-right Database Explorer entry (Profile page only) */}
+      <div className="flex justify-end pt-3 pb-14 lg:pb-10">
+        <button
+          type="button"
+          onClick={() => onNavigate({ screen: 'database-explorer' })}
+          title="Database Explorer"
+          aria-label="Open Database Explorer"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#55524B]/60 hover:text-[#151515] hover:bg-[#151515]/8 border border-transparent hover:border-[#151515]/20 transition-colors"
+        >
+          <Database className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };

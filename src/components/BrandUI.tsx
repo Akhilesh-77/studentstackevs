@@ -93,13 +93,16 @@ export const SafeImage: React.FC<{
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
+    const isDarkFallback =
+      fallbackColor === '#8954F6' || fallbackColor === '#FF438F' || fallbackColor === '#151515';
+    const fgClass = isDarkFallback ? 'text-white' : 'text-[#151515]';
     return (
       <div
         className={`flex flex-col items-center justify-center p-4 text-center ${className}`}
         style={{ backgroundColor: fallbackColor }}
       >
-        <Package className="w-10 h-10 text-[#151515] mb-1.5" />
-        <span className="text-xs font-bold text-[#151515] line-clamp-2 max-w-[160px]">{alt}</span>
+        <Package className={`w-10 h-10 mb-1.5 ${fgClass}`} />
+        <span className={`text-xs font-bold line-clamp-2 max-w-[160px] ${fgClass}`}>{alt}</span>
       </div>
     );
   }
@@ -240,7 +243,13 @@ export const EmptyState: React.FC<{
       className="w-16 h-16 rounded-2xl border-2 border-[#151515] shadow-[3px_3px_0px_#151515] mx-auto mb-4 flex items-center justify-center"
       style={{ backgroundColor: accent }}
     >
-      <Package className="w-8 h-8 text-[#151515]" />
+      <Package
+        className={`w-8 h-8 ${
+          accent === '#8954F6' || accent === '#FF438F' || accent === '#151515'
+            ? 'text-white'
+            : 'text-[#151515]'
+        }`}
+      />
     </div>
     <h3 className="font-display font-extrabold text-xl text-[#151515]">{title}</h3>
     <p className="text-sm text-[#4B4840] mt-2 leading-relaxed">{description}</p>

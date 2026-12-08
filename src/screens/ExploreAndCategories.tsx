@@ -219,7 +219,7 @@ export const ExploreScreen: React.FC<{
               Search real listings by item, category, branch, or ask in natural language.
             </p>
           </div>
-          <span className="font-mono text-xs font-bold bg-white border-2 border-[#151515] px-3 py-1.5 rounded-xl tabular-nums">
+          <span className="font-mono text-xs font-bold bg-white text-[#151515] border-2 border-[#151515] px-3 py-1.5 rounded-xl tabular-nums">
             {total} {total === 1 ? 'listing' : 'listings'}
           </span>
         </div>
@@ -273,7 +273,7 @@ export const ExploreScreen: React.FC<{
                 setQ(s);
                 handleSmartSearch(s);
               }}
-              className="text-xs font-bold bg-white/90 hover:bg-white border-2 border-[#151515] px-3 py-1.5 rounded-xl whitespace-nowrap shrink-0"
+              className="text-xs font-bold bg-white/95 text-[#151515] hover:bg-white border-2 border-[#151515] px-3 py-1.5 rounded-xl whitespace-nowrap shrink-0"
             >
               {s}
             </button>

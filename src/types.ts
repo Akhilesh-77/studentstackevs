@@ -39,7 +39,8 @@ export type ScreenName =
   | 'admin-users'
   | 'admin-categories'
   | 'settings'
-  | 'offline';
+  | 'offline'
+  | 'database-explorer';
 
 export interface User {
   id: number;
@@ -135,6 +136,24 @@ export interface ExchangeRequestRecord {
   owner_branch: string;
   owner_email: string;
   has_reviewed: number;
+  offered_listing_id?: number | null;
+  offered_item_title?: string;
+  offered_listing_image?: string | null;
+  offered_listing_price?: number | null;
+}
+
+export interface FairPriceSuggestion {
+  suggestedPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  currency: 'INR';
+  unitLabel: string;
+  confidence: 'High' | 'Medium' | 'Estimated';
+  reasoning: string;
+  tips: string[];
+  comparableCount: number;
+  source: 'gemini-ai' | 'local-fallback';
+  fallbackReason?: string;
 }
 
 export interface ConversationSummary {
@@ -230,4 +249,56 @@ export interface NavigationTarget {
     category?: string;
     maxPrice?: string;
   };
+}
+
+export type InspectorValueType =
+  | 'String'
+  | 'Number'
+  | 'Boolean'
+  | 'Array'
+  | 'Object'
+  | 'Null'
+  | 'Date';
+
+export interface InspectorFieldTypeBreakdown {
+  type: InspectorValueType;
+  count: number;
+  percentage: number;
+}
+
+export interface InspectorSchemaField {
+  field: string;
+  presentCount: number;
+  presencePercent: number;
+  types: InspectorFieldTypeBreakdown[];
+  sampleValues: string[];
+}
+
+export interface InspectorCollectionSnapshot {
+  name: string;
+  description: string;
+  documentCount: number;
+  estimatedBytes: number;
+  avgDocumentBytes: number;
+  logicalKeys: string[];
+  schemaFields: InspectorSchemaField[];
+  documents: Array<Record<string, unknown>>;
+}
+
+export interface LocalDatabaseInspectorSnapshot {
+  databaseName: string;
+  storageEngine: string;
+  objectStore: string;
+  storageKey: string;
+  backupStorageKey: string;
+  schemaVersion: number;
+  indexedDbAvailable: boolean;
+  localStorageBackupBytes: number | null;
+  estimatedTotalBytes: number;
+  totalCollections: number;
+  totalDocuments: number;
+  readOnly: true;
+  inspectedAt: string;
+  counters: Record<string, number>;
+  collections: InspectorCollectionSnapshot[];
 }

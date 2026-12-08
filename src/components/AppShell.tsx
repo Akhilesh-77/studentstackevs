@@ -207,7 +207,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={onLogout}
               title="Log out"
               aria-label="Log out"
-              className="min-w-[38px] min-h-[38px] rounded-xl border-2 border-[#151515] bg-[#FAF7EF] hover:bg-[#FF438F] hover:text-white flex items-center justify-center transition-colors shrink-0"
+              className="min-w-[38px] min-h-[38px] rounded-xl border-2 border-[#151515] bg-[#FAF7EF] text-[#151515] hover:bg-[#FF438F] hover:text-white flex items-center justify-center transition-colors shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -216,14 +216,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Mobile Android-Style Top App Bar (54px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-[56px] bg-[#FFE500] border-b-[2.5px] border-[#151515] px-3 flex items-center justify-between gap-2">
+      <header className="lg:hidden sticky top-0 z-30 h-[56px] bg-[#FFE500] text-[#151515] border-b-[2.5px] border-[#151515] px-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {canGoBack && activeScreen !== 'home' ? (
             <button
               type="button"
               onClick={onBack}
               aria-label="Go back"
-              className="min-w-[44px] min-h-[44px] -ml-1 rounded-xl flex items-center justify-center active:bg-black/10"
+              className="min-w-[44px] min-h-[44px] -ml-1 rounded-xl text-[#151515] flex items-center justify-center active:bg-black/10"
             >
               <ArrowLeft className="w-5 h-5 stroke-[2.5]" />
             </button>
@@ -232,7 +232,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open menu"
-              className="min-w-[44px] min-h-[44px] -ml-1 rounded-xl flex items-center justify-center active:bg-black/10"
+              className="min-w-[44px] min-h-[44px] -ml-1 rounded-xl text-[#151515] flex items-center justify-center active:bg-black/10"
             >
               <Menu className="w-5 h-5 stroke-[2.5]" />
             </button>
@@ -241,10 +241,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={() => onNavigate({ screen: 'home' })}
             aria-label="Student Stack Home"
-            className="flex items-center gap-2 min-w-0 text-left"
+            className="flex items-center gap-2 min-w-0 text-left text-[#151515]"
           >
             <StudentStackLogo compact size="sm" />
-            <span className="font-display font-extrabold text-lg tracking-tight truncate">
+            <span className="font-display font-extrabold text-lg tracking-tight text-[#151515] truncate">
               {SCREEN_TITLES[activeScreen] || 'Student Stack'}
             </span>
           </button>
@@ -255,7 +255,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={() => onNavigate({ screen: 'explore' })}
             aria-label="Search resources"
-            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center active:bg-black/10"
+            className="min-w-[44px] min-h-[44px] rounded-xl text-[#151515] flex items-center justify-center active:bg-black/10"
           >
             <Search className="w-5 h-5 stroke-[2.5]" />
           </button>
@@ -263,7 +263,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={() => onNavigate({ screen: 'notifications' })}
             aria-label="Notifications"
-            className="relative min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center active:bg-black/10"
+            className="relative min-w-[44px] min-h-[44px] rounded-xl text-[#151515] flex items-center justify-center active:bg-black/10"
           >
             <Bell className="w-5 h-5 stroke-[2.5]" />
             {summary && summary.unreadNotifications > 0 && (
@@ -297,7 +297,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close navigation menu"
-                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center"
+                className="min-w-[44px] min-h-[44px] rounded-xl text-[#151515] flex items-center justify-center active:bg-black/10"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -312,7 +312,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     onClick={() => handleNavClick(screen)}
                     className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold min-h-[44px] ${
                       active
-                        ? 'bg-[#FFE500] border-2 border-[#151515] shadow-[3px_3px_0px_#151515]'
+                        ? 'bg-[#FFE500] text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0px_#151515]'
                         : 'text-[#151515] hover:bg-white'
                     }`}
                   >

@@ -54,6 +54,20 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
+          globIgnores: ['products/**'],
+          runtimeCaching: [
+            {
+              urlPattern: /\/products\/.*\.jpg$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'student-stack-product-photos',
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+              },
+            },
+          ],
         },
         devOptions: {
           enabled: true,

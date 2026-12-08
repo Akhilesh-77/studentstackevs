@@ -25,23 +25,158 @@ export class ApiError extends Error {
   }
 }
 
+async function fetchGeminiProxy<T>(endpoint: string, payload: unknown, timeoutMs = 14000): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'StudentStack',
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(
+        typeof data?.error === 'string' ? data.error : `AI service error (${res.status})`,
+        res.status
+      );
+    }
+    return data as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseBody(body: BodyInit | null | undefined): Record<string, any> {
+  if (!body) return {};
+  if (typeof body === 'string') {
+    try {
+      return JSON.parse(body);
+    } catch {
+      return {};
+    }
+  }
+  return body as Record<string, any>;
+}
+
 /**
- * Routes all application requests directly to the on-device persistent local
- * database (IndexedDB + localStorage) — zero remote API calls and zero 404s.
+ * Hybrid Local-First + Secure Server-Side AI router:
+ * - All user accounts, listings, requests, swaps, messages, bookmarks, and admin
+ *   operations run directly against the persistent on-device database (zero 404s,
+ *   full offline support).
+ * - AI features (Fair Price AI, Description Writer, Smart Search, StackMate Chat)
+ *   call the secure server-side `/api/gemini/*` proxy with real local marketplace
+ *   context and gracefully fall back to the local on-device engine if offline or
+ *   the API is unavailable, transparently annotating the source.
  */
 export async function apiFetch<T = any>(
   url: string,
   options: RequestInit = {}
 ): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const token = getAuthToken();
+
   try {
+    // 1. Fair Price AI: Gemini server proxy -> transparent local fallback
+    if (method === 'POST' && url === '/api/ai/fair-price') {
+      const payload = parseBody(options.body);
+      const compCtx = await dispatchLocalRequest<{
+        categoryName: string;
+        comparables: unknown[];
+      }>('/api/ai/comparables', {
+        method: 'POST',
+        body: payload,
+        token,
+      });
+
+      try {
+        return await fetchGeminiProxy<T>('/api/gemini/fair-price', {
+          title: payload.title,
+          category: compCtx.categoryName || payload.category,
+          condition: payload.condition,
+          exchangeType: payload.exchangeType,
+          rentalDuration: payload.rentalDuration,
+          description: payload.description,
+          branch: payload.branch,
+          comparables: compCtx.comparables,
+        });
+      } catch (aiErr: any) {
+        const fallback = await dispatchLocalRequest<{ suggestion: Record<string, any> }>(
+          '/api/ai/fair-price',
+          { method: 'POST', body: payload, token }
+        );
+        return {
+          suggestion: {
+            ...fallback.suggestion,
+            source: 'local-fallback',
+            fallbackReason:
+              aiErr?.message || 'Live AI service unavailable — calculated from local campus listings.',
+          },
+        } as T;
+      }
+    }
+
+    // 2. Listing Description Writer: Gemini server proxy -> local fallback
+    if (method === 'POST' && url === '/api/ai/generate-description') {
+      const payload = parseBody(options.body);
+      try {
+        return await fetchGeminiProxy<T>('/api/gemini/generate-description', payload);
+      } catch {
+        return await dispatchLocalRequest<T>(url, { method, body: payload, token });
+      }
+    }
+
+    // 3. Smart Search Parser: Gemini server proxy -> local fallback
+    if (method === 'POST' && url === '/api/ai/parse-search') {
+      const payload = parseBody(options.body);
+      try {
+        const ctx = await dispatchLocalRequest<{ categories: Array<{ slug: string; name: string }> }>(
+          '/api/ai/catalog-context',
+          { method: 'GET', token }
+        );
+        return await fetchGeminiProxy<T>('/api/gemini/parse-search', {
+          query: payload.query,
+          categories: ctx.categories,
+        });
+      } catch {
+        return await dispatchLocalRequest<T>(url, { method, body: payload, token });
+      }
+    }
+
+    // 4. StackMate Chat: Gemini server proxy with live local catalog -> local fallback
+    if (method === 'POST' && url === '/api/ai/chat') {
+      const payload = parseBody(options.body);
+      try {
+        const ctx = await dispatchLocalRequest<{
+          categories: Array<{ slug: string; name: string }>;
+          listings: Array<Record<string, unknown>>;
+        }>('/api/ai/catalog-context', { method: 'GET', token });
+        return await fetchGeminiProxy<T>('/api/gemini/chat', {
+          message: payload.message,
+          history: payload.history || [],
+          categories: ctx.categories,
+          listings: ctx.listings,
+        });
+      } catch {
+        return await dispatchLocalRequest<T>(url, { method, body: payload, token });
+      }
+    }
+
     return await dispatchLocalRequest<T>(url, {
-      method: options.method || 'GET',
+      method,
       body: options.body,
-      token: getAuthToken(),
+      token,
     });
   } catch (err: any) {
     if (err instanceof LocalDbError) {
       throw new ApiError(err.message, err.status);
+    }
+    if (err instanceof ApiError) {
+      throw err;
     }
     throw new ApiError(err?.message || 'Local storage operation failed.', 500);
   }

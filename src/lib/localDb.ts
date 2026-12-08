@@ -6,14 +6,20 @@ import type {
   DashboardSummary,
   ExchangeRequestRecord,
   ExchangeType,
+  FairPriceSuggestion,
+  InspectorCollectionSnapshot,
+  InspectorSchemaField,
+  InspectorValueType,
   ItemCondition,
   Listing,
+  LocalDatabaseInspectorSnapshot,
   NotificationItem,
   RequestStatus,
   SustainabilityStats,
   User,
   UserRole,
 } from '../types';
+import { CAMPUS_CATALOG_SEED } from './catalogSeed';
 
 // ============================================================================
 // STUDENT STACK — 100% ON-DEVICE LOCAL DATABASE (IndexedDB + localStorage)
@@ -80,6 +86,7 @@ interface ListingRow {
   instructions: string;
   views_count: number;
   is_seed: number;
+  seed_key?: string;
   created_at: string;
   updated_at: string;
 }
@@ -106,6 +113,8 @@ interface RequestRow {
   return_confirmed_by_requester: number;
   return_confirmed_by_owner: number;
   status: RequestStatus;
+  offered_listing_id?: number | null;
+  offered_item_title?: string;
   created_at: string;
   updated_at: string;
 }
@@ -435,6 +444,8 @@ function nextId(db: LocalDatabaseSchema, table: string): number {
   return next;
 }
 
+const CATALOG_VERSION = 2;
+
 function ensureSchemaIntegrity(db: LocalDatabaseSchema): LocalDatabaseSchema {
   return {
     version: db.version || 1,
@@ -457,6 +468,104 @@ function ensureSchemaIntegrity(db: LocalDatabaseSchema): LocalDatabaseSchema {
     reports: Array.isArray(db.reports) ? db.reports : [],
     search_history: Array.isArray(db.search_history) ? db.search_history : [],
   };
+}
+
+/**
+ * Non-destructively upgrades existing device databases to include all 57+
+ * academic catalog products and their verified multi-angle product galleries
+ * without ever deleting user accounts, user listings, requests, or messages.
+ */
+function upgradeCatalogSeedNonDestructive(db: LocalDatabaseSchema): boolean {
+  let changed = false;
+  const day = 24 * 3600 * 1000;
+  const catBySlug = new Map(db.categories.map((c) => [c.slug, c.id]));
+  const profileByEmail = new Map(db.profiles.map((p) => [p.email.toLowerCase(), p.id]));
+  const fallbackOwnerId =
+    profileByEmail.get('student1@rvc.edu.in') ||
+    db.profiles.find((p) => getRoleForUser(db, p.id) === 'STUDENT')?.id ||
+    db.profiles[0]?.id;
+  if (!fallbackOwnerId || db.categories.length === 0) return false;
+
+  for (const item of CAMPUS_CATALOG_SEED) {
+    const catId = catBySlug.get(item.cat) || db.categories[0].id;
+    const ownerId = profileByEmail.get(item.owner.toLowerCase()) || fallbackOwnerId;
+
+    const existing = db.listings.find(
+      (l) =>
+        (l.seed_key && l.seed_key === item.seedKey) ||
+        (l.is_seed === 1 && l.title.toLowerCase() === item.title.toLowerCase())
+    );
+
+    if (existing) {
+      if (!existing.seed_key) {
+        existing.seed_key = item.seedKey;
+        changed = true;
+      }
+      const curImgs = db.listing_images.filter((i) => i.listing_id === existing.id);
+      const hasMultiReal =
+        curImgs.length >= 2 && curImgs.every((i) => i.url.startsWith('/products/') || i.url.startsWith('data:image/'));
+      if (!hasMultiReal) {
+        // Keep any user-uploaded data URLs, replace legacy single seed photo with verified multi-angle gallery
+        const userUploads = curImgs.filter((i) => i.url.startsWith('data:image/'));
+        db.listing_images = db.listing_images.filter((i) => i.listing_id !== existing.id);
+        const merged = [...userUploads.map((u) => u.url), ...item.imgs];
+        merged.forEach((url, idx) => {
+          db.listing_images.push({
+            id: nextId(db, 'listing_images'),
+            listing_id: existing.id,
+            url,
+            sort_order: idx,
+            created_at: existing.created_at,
+          });
+        });
+        changed = true;
+      }
+      continue;
+    }
+
+    const lid = nextId(db, 'listings');
+    const ts = nowIso(-item.offsetDays * day);
+    db.listings.push({
+      id: lid,
+      owner_id: ownerId,
+      category_id: catId,
+      subcategory: item.sub,
+      title: item.title,
+      description: item.desc,
+      exchange_type: item.type,
+      price: item.price,
+      rental_price: item.rentPrice,
+      rental_duration: item.rentDur,
+      condition: item.cond,
+      quantity: item.qty,
+      availability_status: item.status,
+      branch: item.branch,
+      semester: item.sem,
+      exchange_location: item.loc,
+      instructions: item.instr,
+      views_count: item.views,
+      is_seed: 1,
+      seed_key: item.seedKey,
+      created_at: ts,
+      updated_at: ts,
+    });
+    item.imgs.forEach((url, idx) => {
+      db.listing_images.push({
+        id: nextId(db, 'listing_images'),
+        listing_id: lid,
+        url,
+        sort_order: idx,
+        created_at: ts,
+      });
+    });
+    changed = true;
+  }
+
+  if (db.version < CATALOG_VERSION) {
+    db.version = CATALOG_VERSION;
+    changed = true;
+  }
+  return changed;
 }
 
 async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
@@ -633,295 +742,15 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     catIds[c.slug] = id;
   }
 
-  const IMG_ARDUINO = '/src/assets/images/product_arduino_kit_1796746456788.jpg';
-  const IMG_MULTIMETER = '/src/assets/images/product_multimeter_1796746457169.jpg';
-  const IMG_CALC = '/src/assets/images/product_calculator_1796746459351.jpg';
-  const IMG_BOOKS = '/src/assets/images/product_textbooks_1796746462563.jpg';
-  const IMG_LAB = '/src/assets/images/product_lab_gear_1796746458997.jpg';
-
-  const seedListings: Array<{
-    owner: string;
-    cat: string;
-    sub: string;
-    title: string;
-    desc: string;
-    type: ExchangeType;
-    price: number;
-    rentPrice: number;
-    rentDur: string;
-    cond: ItemCondition;
-    qty: number;
-    status: AvailabilityStatus;
-    branch: string;
-    sem: number;
-    loc: string;
-    instr: string;
-    views: number;
-    offsetMs: number;
-    imgs: string[];
-  }> = [
-    {
-      owner: 'student1@rvc.edu.in',
-      cat: 'electronics-iot',
-      sub: 'Microcontroller Kit',
-      title: 'Arduino Uno R3 + Breadboard & Sensor Kit',
-      desc: 'Complete embedded systems starter kit used for 4th semester Microcontrollers Lab. Includes genuine Arduino Uno R3, 830-point solderless breadboard, 40 rainbow jumper wires, HC-SR04 ultrasonic sensor, SG90 servo motor, and assorted LEDs & 220-ohm resistors.',
-      type: 'BORROW',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '2 weeks',
-      cond: 'Like New',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'ECE',
-      sem: 5,
-      loc: 'ECE Block Atrium',
-      instr: 'Please return with all jumper wires and sensor pins intact after lab evaluation.',
-      views: 48,
-      offsetMs: -2 * hour,
-      imgs: [IMG_ARDUINO],
-    },
-    {
-      owner: 'student3@rvc.edu.in',
-      cat: 'lab-instruments',
-      sub: 'Digital Multimeter',
-      title: 'Fluke 117 True-RMS Digital Multimeter',
-      desc: 'Reliable digital multimeter ideal for Analog Electronics and Power Systems labs. Auto-ranging voltage, continuity buzzer, resistance, and diode test with heavy-duty red/black probes and fresh 9V battery.',
-      type: 'RENT',
-      price: 0,
-      rentPrice: 75,
-      rentDur: 'per week',
-      cond: 'Good',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'EEE',
-      sem: 7,
-      loc: 'EEE Workshop Corridor',
-      instr: 'Meet outside EEE Lab 2 between 1 PM and 2 PM. Campus ID verification required for rentals.',
-      views: 64,
-      offsetMs: -5 * hour,
-      imgs: [IMG_MULTIMETER],
-    },
-    {
-      owner: 'student2@rvc.edu.in',
-      cat: 'calculators',
-      sub: 'Scientific Calculator',
-      title: 'Casio fx-991EX ClassWiz Scientific Calculator',
-      desc: 'Exam-approved high-resolution scientific calculator with matrix, complex number, integration, and equation solver modes. Zero scratches on display, crisp keypad, includes slide-on hard cover.',
-      type: 'SELL',
-      price: 450,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Like New',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'CSE',
-      sem: 4,
-      loc: 'Central Library Steps',
-      instr: 'UPI or cash accepted at campus handover. You can test all functions before confirming.',
-      views: 92,
-      offsetMs: -8 * hour,
-      imgs: [IMG_CALC],
-    },
-    {
-      owner: 'student2@rvc.edu.in',
-      cat: 'textbooks-notes',
-      sub: 'Core CSE & ECE Books',
-      title: 'CLRS Algorithms + Operating System Concepts Bundle',
-      desc: 'Clean hardcover editions of Introduction to Algorithms (CLRS) and Silberschatz Operating System Concepts with neat chapter index tabs. No torn pages, ideal for Sem 4–6 exams and interview prep.',
-      type: 'SELL',
-      price: 680,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Good',
-      qty: 2,
-      status: 'AVAILABLE',
-      branch: 'CSE',
-      sem: 4,
-      loc: 'Central Library Steps',
-      instr: 'Available as a pair or single book — mention in request message if you need only one.',
-      views: 57,
-      offsetMs: -1 * day,
-      imgs: [IMG_BOOKS],
-    },
-    {
-      owner: 'student3@rvc.edu.in',
-      cat: 'lab-gear-apparel',
-      sub: 'Soldering & Safety Kit',
-      title: 'Temperature-Controlled Soldering Station + Safety Goggles',
-      desc: 'Complete benchtop electronics assembly set: adjustable soldering iron with brass tip cleaner stand, wire stripper, ANSI clear safety goggles, precision screwdriver kit, and breadboard power rail.',
-      type: 'RENT',
-      price: 0,
-      rentPrice: 120,
-      rentDur: 'per week',
-      cond: 'Good',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'EEE',
-      sem: 7,
-      loc: 'EEE Workshop Corridor',
-      instr: 'Great for final-year hardware prototyping sprints. Return tip tinned and clean.',
-      views: 41,
-      offsetMs: -1 * day - 2 * hour,
-      imgs: [IMG_LAB],
-    },
-    {
-      owner: 'student1@rvc.edu.in',
-      cat: 'textbooks-notes',
-      sub: 'Electronics Reference',
-      title: 'Sedra & Smith Microelectronic Circuits + Sadiku Circuits',
-      desc: 'Passing forward my 3rd-year circuit theory textbooks to juniors who need them for Analog & Network Analysis courses. Light pencil annotations on solved examples.',
-      type: 'DONATE',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Good',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'ECE',
-      sem: 3,
-      loc: 'ECE Block Atrium',
-      instr: 'Completely free for 2nd or 3rd semester students. Just promise to pass them on next year!',
-      views: 76,
-      offsetMs: -2 * day,
-      imgs: [IMG_BOOKS],
-    },
-    {
-      owner: 'student1@rvc.edu.in',
-      cat: 'project-kits',
-      sub: 'Sensor & Breadboard Pack',
-      title: 'IoT Breadboard Power Module + Ultrasonic & Servo Pack',
-      desc: 'Looking to swap my spare sensor & breadboard prototyping bundle for a Raspberry Pi Pico or Digital Logic textbook. All components tested working this week.',
-      type: 'EXCHANGE',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Like New',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'ECE',
-      sem: 5,
-      loc: 'Innovation Lab Bench 3',
-      instr: 'Open to swapping for Raspberry Pi accessories, ESP32 boards, or VLSI textbooks.',
-      views: 35,
-      offsetMs: -2 * day - 3 * hour,
-      imgs: [IMG_ARDUINO],
-    },
-    {
-      owner: 'student2@rvc.edu.in',
-      cat: 'calculators',
-      sub: 'Wanted / Buy Request',
-      title: 'Looking to Buy: Casio fx-991CW or fx-991ES Plus',
-      desc: 'Need a second-hand scientific calculator for my roommate ahead of mid-semester engineering mathematics exams. Budget up to ₹450 depending on condition.',
-      type: 'BUY',
-      price: 450,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Good',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'CSE',
-      sem: 4,
-      loc: 'Main Campus Canteen',
-      instr: 'Send a proposal if you have a spare working calculator you no longer need.',
-      views: 29,
-      offsetMs: -3 * day,
-      imgs: [IMG_CALC],
-    },
-    {
-      owner: 'student3@rvc.edu.in',
-      cat: 'engineering-tools',
-      sub: 'Precision Toolset',
-      title: '24-Piece Precision Screwdriver & Wire Stripper Set',
-      desc: 'Magnetic micro-bit driver set for laptop upgrades, PCB enclosures, and robotics chassis assembly. Free to borrow for up to 10 days.',
-      type: 'BORROW',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '10 days',
-      cond: 'Brand New',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'EEE',
-      sem: 6,
-      loc: 'Robotics Club Room',
-      instr: 'Double-check all 24 bits are clicked back into the case before return.',
-      views: 33,
-      offsetMs: -3 * day - 4 * hour,
-      imgs: [IMG_LAB],
-    },
-    {
-      owner: 'student3@rvc.edu.in',
-      cat: 'lab-instruments',
-      sub: 'Breadboard & Probes',
-      title: 'Spare PCB Test Leads & Breadboard Jumper Bundle',
-      desc: 'Extra set of alligator-clip test leads, male-to-male jumper wires, and 100 assorted resistors (220Ω to 10kΩ) left over from my mini-project. Free for anyone starting lab work!',
-      type: 'DONATE',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Brand New',
-      qty: 2,
-      status: 'AVAILABLE',
-      branch: 'EEE',
-      sem: 7,
-      loc: 'EEE Workshop Corridor',
-      instr: 'Pick up after 4 PM near the EEE notice board.',
-      views: 52,
-      offsetMs: -4 * day,
-      imgs: [IMG_MULTIMETER],
-    },
-    {
-      owner: 'student1@rvc.edu.in',
-      cat: 'computer-accessories',
-      sub: 'Study Desk Kit',
-      title: 'Drafting Mechanical Pencil + Engineering Grid Notebook',
-      desc: 'Swapping a fresh 0.7mm knurled metal mechanical pencil and unused hardcover engineering notes journal for a spare USB-C to HDMI adapter or lab coat (Size M).',
-      type: 'EXCHANGE',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Brand New',
-      qty: 1,
-      status: 'AVAILABLE',
-      branch: 'ECE',
-      sem: 5,
-      loc: 'Central Library Steps',
-      instr: 'Drop an exchange offer with what you have available.',
-      views: 24,
-      offsetMs: -5 * day,
-      imgs: [IMG_CALC],
-    },
-    {
-      owner: 'student2@rvc.edu.in',
-      cat: 'electronics-iot',
-      sub: 'Completed Demo Reuse',
-      title: 'Arduino Nano & Breadboard Mini Kit (Previously Exchanged)',
-      desc: 'Compact microcontroller kit recirculated during the last campus sustainability drive.',
-      type: 'DONATE',
-      price: 0,
-      rentPrice: 0,
-      rentDur: '',
-      cond: 'Good',
-      qty: 1,
-      status: 'DONATED',
-      branch: 'CSE',
-      sem: 4,
-      loc: 'Central Library Steps',
-      instr: 'Successfully handed over to a 2nd-semester student.',
-      views: 68,
-      offsetMs: -8 * day,
-      imgs: [IMG_ARDUINO],
-    },
-  ];
-
-  const listingIds: number[] = [];
-  for (const item of seedListings) {
+  const listingIdByKey: Record<string, number> = {};
+  for (const item of CAMPUS_CATALOG_SEED) {
     const lid = nextId(db, 'listings');
-    const ts = nowIso(item.offsetMs);
+    const ts = nowIso(-item.offsetDays * day - (lid % 7) * hour);
     db.listings.push({
       id: lid,
-      owner_id: userIds[item.owner],
-      category_id: catIds[item.cat],
+      seed_key: item.seedKey,
+      owner_id: userIds[item.owner] || userIds['student1@rvc.edu.in'],
+      category_id: catIds[item.cat] || catIds['electronics-iot'],
       subcategory: item.sub,
       title: item.title,
       description: item.desc,
@@ -941,7 +770,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
       created_at: ts,
       updated_at: ts,
     });
-    listingIds.push(lid);
+    listingIdByKey[item.seedKey] = lid;
     item.imgs.forEach((url, idx) => {
       db.listing_images.push({
         id: nextId(db, 'listing_images'),
@@ -953,11 +782,18 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     });
   }
 
+  const arduinoUnoId = listingIdByKey['arduino_uno'] || 1;
+  const arduinoNanoId = listingIdByKey['arduino_nano'] || 3;
+  const flukeId = listingIdByKey['fluke_dmm'] || 13;
+  const casio991ExId = listingIdByKey['casio_991ex'] || 21;
+  const bookElectronicsId = listingIdByKey['book_electronics'] || 27;
+  const screwdriverId = listingIdByKey['screwdriver'] || 36;
+
   // Completed & pending requests
   const r1 = nextId(db, 'requests');
   db.requests.push({
     id: r1,
-    listing_id: listingIds[11],
+    listing_id: arduinoNanoId,
     requester_id: userIds['student1@rvc.edu.in'],
     owner_id: userIds['student2@rvc.edu.in'],
     request_type: 'DONATE',
@@ -966,6 +802,8 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     rental_duration: '',
     start_date: '2026-11-28',
     expected_return_date: '',
+    offered_listing_id: null,
+    offered_item_title: '',
     return_confirmed_by_requester: 1,
     return_confirmed_by_owner: 1,
     status: 'COMPLETED',
@@ -976,7 +814,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
   const r2 = nextId(db, 'requests');
   db.requests.push({
     id: r2,
-    listing_id: listingIds[8],
+    listing_id: screwdriverId,
     requester_id: userIds['student2@rvc.edu.in'],
     owner_id: userIds['student3@rvc.edu.in'],
     request_type: 'BORROW',
@@ -985,6 +823,8 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     rental_duration: '3 days',
     start_date: '2026-11-29',
     expected_return_date: '2026-12-02',
+    offered_listing_id: null,
+    offered_item_title: '',
     return_confirmed_by_requester: 1,
     return_confirmed_by_owner: 1,
     status: 'COMPLETED',
@@ -994,7 +834,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
 
   db.requests.push({
     id: nextId(db, 'requests'),
-    listing_id: listingIds[1],
+    listing_id: flukeId,
     requester_id: userIds['student1@rvc.edu.in'],
     owner_id: userIds['student3@rvc.edu.in'],
     request_type: 'RENT',
@@ -1003,6 +843,8 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     rental_duration: '1 week',
     start_date: '2026-12-10',
     expected_return_date: '2026-12-17',
+    offered_listing_id: null,
+    offered_item_title: '',
     return_confirmed_by_requester: 0,
     return_confirmed_by_owner: 0,
     status: 'PENDING',
@@ -1012,7 +854,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
 
   db.requests.push({
     id: nextId(db, 'requests'),
-    listing_id: listingIds[0],
+    listing_id: arduinoUnoId,
     requester_id: userIds['student2@rvc.edu.in'],
     owner_id: userIds['student1@rvc.edu.in'],
     request_type: 'BORROW',
@@ -1021,6 +863,8 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     rental_duration: '2 weeks',
     start_date: '2026-12-09',
     expected_return_date: '2026-12-23',
+    offered_listing_id: null,
+    offered_item_title: '',
     return_confirmed_by_requester: 0,
     return_confirmed_by_owner: 0,
     status: 'PENDING',
@@ -1050,10 +894,10 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
 
   // Saved bookmarks
   const savedPairs = [
-    ['student1@rvc.edu.in', listingIds[1]],
-    ['student1@rvc.edu.in', listingIds[2]],
-    ['student2@rvc.edu.in', listingIds[0]],
-    ['student2@rvc.edu.in', listingIds[5]],
+    ['student1@rvc.edu.in', flukeId],
+    ['student1@rvc.edu.in', casio991ExId],
+    ['student2@rvc.edu.in', arduinoUnoId],
+    ['student2@rvc.edu.in', bookElectronicsId],
   ] as const;
   for (const [email, lid] of savedPairs) {
     db.saved_listings.push({
@@ -1068,7 +912,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
   const convId = nextId(db, 'conversations');
   db.conversations.push({
     id: convId,
-    listing_id: listingIds[0],
+    listing_id: arduinoUnoId,
     created_at: nowIso(-3 * hour),
     updated_at: nowIso(-2 * hour),
   });
@@ -1109,7 +953,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     title: 'New Borrow Request',
     body: 'Diya Kulkarni requested to borrow your Arduino Uno R3 + Breadboard & Sensor Kit.',
     link_screen: 'received-requests',
-    link_id: listingIds[0],
+    link_id: arduinoUnoId,
     is_read: 0,
     created_at: nowIso(-2 * hour),
   });
@@ -1120,7 +964,7 @@ async function createInitialSeededDb(): Promise<LocalDatabaseSchema> {
     title: 'New Rental Request',
     body: 'Aarav Sharma requested to rent your Fluke 117 True-RMS Digital Multimeter.',
     link_screen: 'received-requests',
-    link_id: listingIds[1],
+    link_id: flukeId,
     is_read: 0,
     created_at: nowIso(-4 * hour),
   });
@@ -1146,14 +990,19 @@ export async function getLocalDb(): Promise<LocalDatabaseSchema> {
       // Never delete or overwrite existing user data — load existing state first
       const fromIdb = await readFromIndexedDb();
       if (fromIdb && Array.isArray(fromIdb.profiles) && fromIdb.profiles.length > 0) {
-        dbCache = ensureSchemaIntegrity(fromIdb);
-        return dbCache;
+        const clean = ensureSchemaIntegrity(fromIdb);
+        const upgraded = upgradeCatalogSeedNonDestructive(clean);
+        dbCache = clean;
+        if (upgraded) await writeToIndexedDb(clean);
+        return clean;
       }
       const fromLs = readFromLocalStorageBackup();
       if (fromLs && Array.isArray(fromLs.profiles) && fromLs.profiles.length > 0) {
-        dbCache = ensureSchemaIntegrity(fromLs);
-        await writeToIndexedDb(dbCache);
-        return dbCache;
+        const clean = ensureSchemaIntegrity(fromLs);
+        upgradeCatalogSeedNonDestructive(clean);
+        dbCache = clean;
+        await writeToIndexedDb(clean);
+        return clean;
       }
       const seeded = await createInitialSeededDb();
       dbCache = seeded;
@@ -1662,7 +1511,7 @@ export async function dispatchLocalRequest<T = any>(
     const ownerId = query.get('ownerId') ? Number(query.get('ownerId')) : null;
     const sort = query.get('sort') || 'latest';
     const page = Math.max(1, Number(query.get('page')) || 1);
-    const limit = Math.min(50, Math.max(1, Number(query.get('limit')) || 24));
+    const limit = Math.min(100, Math.max(1, Number(query.get('limit')) || 24));
 
     if ((q || category) && !ownerId) {
       db.search_history.unshift({
@@ -1801,7 +1650,10 @@ export async function dispatchLocalRequest<T = any>(
       ? body.images.filter(
           (u: unknown) =>
             typeof u === 'string' &&
-            (u.startsWith('data:image/') || u.startsWith('/src/assets/') || u.startsWith('/uploads/'))
+            (u.startsWith('data:image/') ||
+              u.startsWith('/src/assets/') ||
+              u.startsWith('/products/') ||
+              u.startsWith('/uploads/'))
         )
       : [];
     imgs.forEach((url, idx) => {
@@ -1835,6 +1687,100 @@ export async function dispatchLocalRequest<T = any>(
     existing.updated_at = nowIso();
     await saveLocalDb(db);
     return { ok: true, status } as T;
+  }
+
+  // ---------------- SWAP INSTEAD OF BUY: MATCHING ITEMS ----------------
+  const swapMatchesRoute = pathname.match(/^\/api\/listings\/(\d+)\/swap-matches$/);
+  if (method === 'GET' && swapMatchesRoute) {
+    const id = Number(swapMatchesRoute[1]);
+    const target = db.listings.find((l) => l.id === id);
+    if (!target) throw new LocalDbError('Listing not found.', 404);
+    const targetPrice =
+      target.exchange_type === 'RENT'
+        ? Math.max(target.rental_price * 5, 300)
+        : target.price > 0
+        ? target.price
+        : 500;
+
+    const scoreCandidate = (candidate: ListingRow) => {
+      let score = 0;
+      const reasons: string[] = [];
+      if (candidate.category_id === target.category_id) {
+        score += 35;
+        reasons.push('Same category');
+      }
+      if (candidate.branch && target.branch && candidate.branch.toLowerCase() === target.branch.toLowerCase()) {
+        score += 18;
+        reasons.push(`${candidate.branch} match`);
+      }
+      const candValue =
+        candidate.price > 0
+          ? candidate.price
+          : candidate.rental_price > 0
+          ? candidate.rental_price * 5
+          : 450;
+      const diffRatio = Math.abs(candValue - targetPrice) / Math.max(targetPrice, 1);
+      if (diffRatio <= 0.3) {
+        score += 40;
+        reasons.push('Similar value');
+      } else if (diffRatio <= 0.6) {
+        score += 22;
+        reasons.push('Close value');
+      } else {
+        score += 8;
+      }
+      if (candidate.exchange_type === 'EXCHANGE') {
+        score += 15;
+        reasons.push('Open to swap');
+      }
+      return {
+        score,
+        matchReason: reasons.slice(0, 2).join(' · ') || 'Campus academic gear',
+        estimatedDelta: Math.max(0, targetPrice - candValue),
+      };
+    };
+
+    const mySwapItems = db.listings
+      .filter(
+        (l) =>
+          l.owner_id === user.id &&
+          l.id !== id &&
+          l.availability_status === 'AVAILABLE' &&
+          l.exchange_type !== 'BUY'
+      )
+      .map((row) => {
+        const meta = scoreCandidate(row);
+        return {
+          ...hydrateListing(db, row, user.id),
+          matchScore: meta.score,
+          matchReason: meta.matchReason,
+          estimatedDelta: meta.estimatedDelta,
+        };
+      })
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, 6);
+
+    const suggestedCampusSwaps = db.listings
+      .filter(
+        (l) =>
+          l.id !== id &&
+          l.owner_id !== user.id &&
+          l.owner_id !== target.owner_id &&
+          l.availability_status === 'AVAILABLE' &&
+          (l.exchange_type === 'EXCHANGE' || l.exchange_type === 'BORROW' || l.exchange_type === 'DONATE')
+      )
+      .map((row) => {
+        const meta = scoreCandidate(row);
+        return {
+          ...hydrateListing(db, row, user.id),
+          matchScore: meta.score,
+          matchReason: meta.matchReason,
+        };
+      })
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, 4);
+
+    return { mySwapItems, suggestedCampusSwaps } as T;
   }
 
   const listingIdMatch = pathname.match(/^\/api\/listings\/(\d+)$/);
@@ -1890,7 +1836,10 @@ export async function dispatchLocalRequest<T = any>(
         const safeImgs = body.images.filter(
           (u: unknown) =>
             typeof u === 'string' &&
-            (u.startsWith('data:image/') || u.startsWith('/src/assets/') || u.startsWith('/uploads/'))
+            (u.startsWith('data:image/') ||
+              u.startsWith('/src/assets/') ||
+              u.startsWith('/products/') ||
+              u.startsWith('/uploads/'))
         );
         db.listing_images = db.listing_images.filter((i) => i.listing_id !== id);
         safeImgs.forEach((url: string, idx: number) => {
@@ -1945,12 +1894,24 @@ export async function dispatchLocalRequest<T = any>(
       const img = db.listing_images
         .filter((i) => i.listing_id === r.listing_id)
         .sort((a, b) => a.sort_order - b.sort_order)[0]?.url || null;
+      const offeredListing = r.offered_listing_id
+        ? db.listings.find((x) => x.id === r.offered_listing_id)
+        : null;
+      const offeredImg = r.offered_listing_id
+        ? db.listing_images
+            .filter((i) => i.listing_id === r.offered_listing_id)
+            .sort((a, b) => a.sort_order - b.sort_order)[0]?.url || null
+        : null;
       const reqP = db.profiles.find((p) => p.id === r.requester_id);
       const ownP = db.profiles.find((p) => p.id === r.owner_id);
       const hasReviewed = db.reviews.some((rev) => rev.request_id === r.id && rev.reviewer_id === user.id) ? 1 : 0;
 
       return {
         ...r,
+        offered_listing_id: r.offered_listing_id ?? null,
+        offered_item_title: r.offered_item_title || offeredListing?.title || '',
+        offered_listing_image: offeredImg,
+        offered_listing_price: offeredListing?.price ?? 0,
         listing_title: l?.title || 'Deleted listing',
         listing_exchange_type: l?.exchange_type || r.request_type,
         listing_price: l?.price ?? 0,
@@ -1988,7 +1949,38 @@ export async function dispatchLocalRequest<T = any>(
       throw new LocalDbError('You already have an active request for this item.', 400);
     }
 
-    const requestType = listing.exchange_type;
+    const requestedTypeRaw =
+      typeof body.requestType === 'string' ? body.requestType.toUpperCase() : '';
+    const isSwapInsteadOfBuy =
+      requestedTypeRaw === 'EXCHANGE' &&
+      (listing.exchange_type === 'SELL' || listing.exchange_type === 'EXCHANGE');
+    const requestType: ExchangeType = isSwapInsteadOfBuy ? 'EXCHANGE' : listing.exchange_type;
+
+    let offeredListingId: number | null = null;
+    let offeredItemTitle =
+      typeof body.offeredItemTitle === 'string' ? body.offeredItemTitle.trim().slice(0, 140) : '';
+
+    if (body.offeredListingId !== undefined && body.offeredListingId !== null && body.offeredListingId !== '') {
+      const oid = Number(body.offeredListingId);
+      const offered = db.listings.find((l) => l.id === oid);
+      if (!offered) throw new LocalDbError('The item you offered for swap was not found.', 404);
+      if (offered.owner_id !== user.id) {
+        throw new LocalDbError('You can only offer your own active listings in a swap.', 403);
+      }
+      if (offered.id === listingId) {
+        throw new LocalDbError('You cannot swap an item for itself.', 400);
+      }
+      if (offered.availability_status !== 'AVAILABLE') {
+        throw new LocalDbError('The offered swap item must currently be available.', 400);
+      }
+      offeredListingId = offered.id;
+      offeredItemTitle = offered.title;
+    }
+
+    if (isSwapInsteadOfBuy && !offeredListingId && offeredItemTitle.length < 3) {
+      throw new LocalDbError('Select one of your listings or describe the item you want to swap.', 400);
+    }
+
     const startDate = typeof body.startDate === 'string' ? body.startDate.trim().slice(0, 20) : '';
     const expectedReturnDate = typeof body.expectedReturnDate === 'string' ? body.expectedReturnDate.trim().slice(0, 20) : '';
     if ((requestType === 'RENT' || requestType === 'BORROW') && (!startDate || !expectedReturnDate)) {
@@ -1997,6 +1989,15 @@ export async function dispatchLocalRequest<T = any>(
 
     const reqId = nextId(db, 'requests');
     const ts = nowIso();
+    const proposedPrice =
+      body.proposedPrice !== undefined && body.proposedPrice !== ''
+        ? Math.max(0, Math.round(Number(body.proposedPrice) || 0))
+        : isSwapInsteadOfBuy
+        ? 0
+        : requestType === 'RENT'
+        ? listing.rental_price
+        : listing.price;
+
     db.requests.unshift({
       id: reqId,
       listing_id: listingId,
@@ -2004,15 +2005,12 @@ export async function dispatchLocalRequest<T = any>(
       owner_id: listing.owner_id,
       request_type: requestType,
       message: typeof body.message === 'string' ? body.message.trim().slice(0, 600) : '',
-      proposed_price:
-        body.proposedPrice !== undefined && body.proposedPrice !== ''
-          ? Math.max(0, Math.round(Number(body.proposedPrice) || 0))
-          : requestType === 'RENT'
-          ? listing.rental_price
-          : listing.price,
+      proposed_price: proposedPrice,
       rental_duration: typeof body.rentalDuration === 'string' ? body.rentalDuration.trim().slice(0, 60) : listing.rental_duration,
       start_date: startDate,
       expected_return_date: expectedReturnDate,
+      offered_listing_id: offeredListingId,
+      offered_item_title: offeredItemTitle,
       return_confirmed_by_requester: 0,
       return_confirmed_by_owner: 0,
       status: 'PENDING',
@@ -2023,14 +2021,16 @@ export async function dispatchLocalRequest<T = any>(
     pushNotification(db, {
       userId: listing.owner_id,
       type: 'REQUEST_NEW',
-      title: `New ${requestType} Request`,
-      body: `${user.fullName} sent a request for "${listing.title}".`,
+      title: isSwapInsteadOfBuy ? 'New Swap Proposal!' : `New ${requestType} Request`,
+      body: isSwapInsteadOfBuy
+        ? `${user.fullName} proposed swapping "${offeredItemTitle}"${proposedPrice > 0 ? ` + ₹${proposedPrice}` : ''} for "${listing.title}".`
+        : `${user.fullName} sent a ${requestType.toLowerCase()} request for "${listing.title}".`,
       linkScreen: 'received-requests',
       linkId: reqId,
     });
 
     await saveLocalDb(db);
-    return { id: reqId, status: 'PENDING' } as T;
+    return { id: reqId, status: 'PENDING', requestType } as T;
   }
 
   const reqStatusMatch = pathname.match(/^\/api\/requests\/(\d+)\/status$/);
@@ -2041,6 +2041,9 @@ export async function dispatchLocalRequest<T = any>(
     if (!record) throw new LocalDbError('Request not found.', 404);
     const listing = db.listings.find((l) => l.id === record.listing_id);
     if (!listing) throw new LocalDbError('Listing not found.', 404);
+    const offeredListing = record.offered_listing_id
+      ? db.listings.find((l) => l.id === record.offered_listing_id)
+      : null;
 
     const isOwner = record.owner_id === user.id;
     const isRequester = record.requester_id === user.id;
@@ -2053,6 +2056,9 @@ export async function dispatchLocalRequest<T = any>(
       if (listing.availability_status !== 'AVAILABLE' || acceptedCount >= listing.quantity) {
         throw new LocalDbError('This item already has an accepted request or is no longer available.', 409);
       }
+      if (offeredListing && offeredListing.availability_status !== 'AVAILABLE') {
+        throw new LocalDbError('The offered swap item is no longer available.', 409);
+      }
       record.status = 'ACCEPTED';
       record.updated_at = nowIso();
       if (acceptedCount + 1 >= listing.quantity) {
@@ -2060,11 +2066,18 @@ export async function dispatchLocalRequest<T = any>(
           record.request_type === 'RENT' || record.request_type === 'BORROW' ? 'RENTED' : 'UNAVAILABLE';
         listing.updated_at = nowIso();
       }
+      if (offeredListing) {
+        offeredListing.availability_status = 'UNAVAILABLE';
+        offeredListing.updated_at = nowIso();
+      }
       pushNotification(db, {
         userId: record.requester_id,
         type: 'REQUEST_ACCEPTED',
-        title: 'Request Accepted!',
-        body: `Your request for "${listing.title}" was accepted. Coordinate campus handover via Messages.`,
+        title: record.request_type === 'EXCHANGE' ? 'Swap Proposal Accepted!' : 'Request Accepted!',
+        body:
+          record.request_type === 'EXCHANGE' && record.offered_item_title
+            ? `Your swap ("${record.offered_item_title}" for "${listing.title}") was accepted! Coordinate handover in Messages.`
+            : `Your request for "${listing.title}" was accepted. Coordinate campus handover via Messages.`,
         linkScreen: 'my-requests',
         linkId: id,
       });
@@ -2160,6 +2173,11 @@ export async function dispatchLocalRequest<T = any>(
         ? 'EXCHANGED'
         : 'SOLD';
       listing.updated_at = nowIso();
+
+      if (offeredListing && record.request_type === 'EXCHANGE') {
+        offeredListing.availability_status = 'EXCHANGED';
+        offeredListing.updated_at = nowIso();
+      }
 
       const otherId = isOwner ? record.requester_id : record.owner_id;
       pushNotification(db, {
@@ -2630,7 +2648,211 @@ export async function dispatchLocalRequest<T = any>(
     return stats as T;
   }
 
-  // ---------------- STACKMATE AI (LOCAL DB-GROUNDED) ----------------
+  // ---------------- STACKMATE AI & FAIR PRICE AI (LOCAL DB-GROUNDED + CONTEXT) ----------------
+  if (method === 'POST' && pathname === '/api/ai/comparables') {
+    const title = typeof body.title === 'string' ? body.title.trim().toLowerCase() : '';
+    const categoryId = Number(body.categoryId) || 0;
+    const categoryName = typeof body.category === 'string' ? body.category.trim().toLowerCase() : '';
+    const exchangeType =
+      typeof body.exchangeType === 'string' && body.exchangeType.toUpperCase() === 'RENT'
+        ? 'RENT'
+        : 'SELL';
+
+    const titleTokens = title
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t: string) => t.length > 2);
+
+    const catRow =
+      db.categories.find((c) => c.id === categoryId) ||
+      db.categories.find((c) => c.name.toLowerCase() === categoryName || c.slug === categoryName);
+
+    const comparables = db.listings
+      .filter((l) => (exchangeType === 'RENT' ? l.rental_price > 0 : l.price > 0))
+      .map((l) => {
+        let score = 0;
+        if (catRow && l.category_id === catRow.id) score += 10;
+        const lTitle = l.title.toLowerCase();
+        for (const tk of titleTokens) {
+          if (lTitle.includes(tk)) score += 8;
+          else if (l.description.toLowerCase().includes(tk) || l.subcategory.toLowerCase().includes(tk)) score += 3;
+        }
+        if (l.exchange_type === exchangeType) score += 5;
+        return {
+          id: l.id,
+          title: l.title,
+          condition: l.condition,
+          exchangeType: l.exchange_type,
+          price: l.price,
+          rentalPrice: l.rental_price,
+          rentalDuration: l.rental_duration,
+          categoryName: db.categories.find((c) => c.id === l.category_id)?.name || '',
+          score,
+        };
+      })
+      .filter((c) => c.score >= 8)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8);
+
+    return {
+      categoryName: catRow?.name || body.category || 'Campus Resources',
+      categorySlug: catRow?.slug || '',
+      comparables,
+      categories: db.categories.map((c) => ({ slug: c.slug, name: c.name })),
+    } as T;
+  }
+
+  if (method === 'POST' && pathname === '/api/ai/fair-price') {
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (title.length < 2) {
+      throw new LocalDbError('Enter an item title before requesting a Fair Price suggestion.', 400);
+    }
+    const categoryId = Number(body.categoryId) || 0;
+    const categoryName =
+      db.categories.find((c) => c.id === categoryId)?.name ||
+      (typeof body.category === 'string' && body.category.trim()) ||
+      'Campus Resources';
+    const condition = (typeof body.condition === 'string' ? body.condition : 'Good') as ItemCondition;
+    const exchangeType =
+      typeof body.exchangeType === 'string' && body.exchangeType.toUpperCase() === 'RENT'
+        ? 'RENT'
+        : 'SELL';
+    const rentalDuration =
+      typeof body.rentalDuration === 'string' && body.rentalDuration.trim()
+        ? body.rentalDuration.trim()
+        : 'per week';
+
+    const conditionFactor: Record<ItemCondition, number> = {
+      'Brand New': 1.18,
+      'Like New': 1.05,
+      Good: 0.9,
+      Fair: 0.75,
+      'Needs Repair': 0.55,
+    };
+
+    const catRow =
+      db.categories.find((c) => c.id === categoryId) ||
+      db.categories.find((c) => c.name.toLowerCase() === categoryName.toLowerCase());
+    const catSlug = catRow?.slug || '';
+
+    const defaultBaseBySlug: Record<string, { sell: number; rent: number }> = {
+      'electronics-iot': { sell: 750, rent: 110 },
+      'lab-instruments': { sell: 1850, rent: 160 },
+      calculators: { sell: 650, rent: 80 },
+      'textbooks-notes': { sell: 420, rent: 60 },
+      'engineering-tools': { sell: 520, rent: 75 },
+      'project-kits': { sell: 1450, rent: 180 },
+      'computer-accessories': { sell: 1150, rent: 130 },
+      'lab-gear-apparel': { sell: 480, rent: 75 },
+    };
+
+    const titleLower = title.toLowerCase();
+    const titleTokens = titleLower
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t: string) => t.length > 2);
+
+    const scoredComps = db.listings
+      .filter((l) => (exchangeType === 'RENT' ? l.rental_price > 0 || l.price > 0 : l.price > 0))
+      .map((l) => {
+        let score = 0;
+        if (catRow && l.category_id === catRow.id) score += 10;
+        for (const tk of titleTokens) {
+          if (l.title.toLowerCase().includes(tk)) score += 9;
+          else if (l.subcategory.toLowerCase().includes(tk)) score += 4;
+        }
+        const effectiveValue =
+          exchangeType === 'RENT'
+            ? l.rental_price > 0
+              ? l.rental_price
+              : Math.max(30, Math.round(l.price * 0.12))
+            : l.price;
+        return { listing: l, score, effectiveValue };
+      })
+      .filter((c) => c.score >= 10)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+
+    const fallbackDefaults = defaultBaseBySlug[catSlug] || { sell: 600, rent: 90 };
+    let basePrice = exchangeType === 'RENT' ? fallbackDefaults.rent : fallbackDefaults.sell;
+
+    if (scoredComps.length > 0) {
+      let weightedSum = 0;
+      let totalWeight = 0;
+      for (const comp of scoredComps) {
+        const compCondFactor = conditionFactor[comp.listing.condition] || 0.9;
+        const normalized = comp.effectiveValue / compCondFactor;
+        weightedSum += normalized * comp.score;
+        totalWeight += comp.score;
+      }
+      basePrice = weightedSum / Math.max(totalWeight, 1);
+    }
+
+    const roundStep = exchangeType === 'RENT' ? 10 : 25;
+    const rawSuggested = basePrice * (conditionFactor[condition] || 0.9);
+    const suggestedPrice = Math.max(
+      exchangeType === 'RENT' ? 30 : 50,
+      Math.round(rawSuggested / roundStep) * roundStep
+    );
+    const minPrice = Math.max(
+      exchangeType === 'RENT' ? 20 : 40,
+      Math.round((suggestedPrice * 0.82) / roundStep) * roundStep
+    );
+    const maxPrice = Math.max(
+      suggestedPrice + roundStep,
+      Math.round((suggestedPrice * 1.18) / roundStep) * roundStep
+    );
+
+    const suggestion: FairPriceSuggestion = {
+      suggestedPrice,
+      minPrice,
+      maxPrice,
+      currency: 'INR',
+      unitLabel: exchangeType === 'RENT' ? rentalDuration : 'one-time sale',
+      confidence: scoredComps.length >= 3 ? 'High' : scoredComps.length >= 1 ? 'Medium' : 'Estimated',
+      reasoning:
+        scoredComps.length > 0
+          ? `Benchmarked against ${scoredComps.length} comparable ${categoryName} listing${scoredComps.length > 1 ? 's' : ''} on Student Stack and adjusted for "${condition}" condition.`
+          : `Estimated from typical student-friendly ${categoryName} pricing in "${condition}" condition so campus buyers save compared to retail.`,
+      tips: [
+        exchangeType === 'RENT'
+          ? 'Offer a small discount for multi-week lab or exam rentals.'
+          : 'Students typically compare against 40–65% of new retail price.',
+        'Include 2–3 clear photos of working display, ports, or cover condition.',
+        'You can adjust this price freely or also accept campus swap proposals.',
+      ],
+      comparableCount: scoredComps.length,
+      source: 'local-fallback',
+    };
+
+    return { suggestion } as T;
+  }
+
+  if (method === 'GET' && pathname === '/api/ai/catalog-context') {
+    const available = db.listings
+      .filter((l) => l.availability_status === 'AVAILABLE')
+      .map((l) => hydrateListing(db, l, user.id))
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        description: item.description.slice(0, 180),
+        exchange_type: item.exchangeType,
+        price: item.price,
+        rental_price: item.rentalPrice,
+        rental_duration: item.rentalDuration,
+        condition: item.condition,
+        exchange_location: item.exchangeLocation,
+        category_name: item.categoryName,
+        category_slug: item.categorySlug,
+        branch: item.branch,
+        image_url: item.images[0] || null,
+      }));
+    return {
+      categories: db.categories.map((c) => ({ slug: c.slug, name: c.name })),
+      listings: available,
+    } as T;
+  }
+
   if (method === 'POST' && pathname === '/api/ai/parse-search') {
     const q = typeof body.query === 'string' ? body.query.trim() : '';
     if (!q) throw new LocalDbError('Search query is required.', 400);
@@ -2933,4 +3155,198 @@ export async function dispatchLocalRequest<T = any>(
   }
 
   throw new LocalDbError(`Route not found: ${method} ${pathname}`, 404);
+}
+
+// ============================================================================
+// READ-ONLY DATABASE INSPECTOR SNAPSHOT
+// Dynamically inspects live on-device IndexedDB / localStorage records without
+// modifying any stored data. Sensitive credential hashes are redacted.
+// ============================================================================
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function detectInspectorValueType(val: unknown): InspectorValueType {
+  if (val === null || val === undefined) return 'Null';
+  if (Array.isArray(val)) return 'Array';
+  if (typeof val === 'boolean') return 'Boolean';
+  if (typeof val === 'number') return 'Number';
+  if (typeof val === 'object') return 'Object';
+  if (typeof val === 'string') {
+    if (ISO_DATE_RE.test(val) && !Number.isNaN(Date.parse(val))) return 'Date';
+    return 'String';
+  }
+  return 'String';
+}
+
+function formatSampleValue(val: unknown): string {
+  if (val === null || val === undefined) return 'null';
+  if (typeof val === 'string') {
+    if (val.startsWith('data:image/')) return `[DataURL · ${val.length} chars]`;
+    return val.length > 48 ? `${val.slice(0, 48)}…` : val;
+  }
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) return `Array(${val.length})`;
+  return `Object(${Object.keys(val as Record<string, unknown>).length} keys)`;
+}
+
+function sanitizeRowForInspector(
+  collectionName: string,
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  const cloned = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+  if (collectionName === 'profiles' && 'password_hash' in cloned) {
+    cloned.password_hash = '[REDACTED_PASSWORD_HASH]';
+  }
+  if (collectionName === 'sessions' && 'token_hash' in cloned) {
+    cloned.token_hash = '[REDACTED_SESSION_TOKEN_HASH]';
+  }
+  return cloned;
+}
+
+function deriveCollectionSchema(docs: Array<Record<string, unknown>>): InspectorSchemaField[] {
+  if (docs.length === 0) return [];
+  const fieldStats = new Map<
+    string,
+    {
+      presentCount: number;
+      typeCounts: Map<InspectorValueType, number>;
+      samples: Set<string>;
+    }
+  >();
+
+  for (const doc of docs) {
+    for (const [key, val] of Object.entries(doc)) {
+      let entry = fieldStats.get(key);
+      if (!entry) {
+        entry = { presentCount: 0, typeCounts: new Map(), samples: new Set() };
+        fieldStats.set(key, entry);
+      }
+      entry.presentCount += 1;
+      const t = detectInspectorValueType(val);
+      entry.typeCounts.set(t, (entry.typeCounts.get(t) ?? 0) + 1);
+      if (entry.samples.size < 3) {
+        entry.samples.add(formatSampleValue(val));
+      }
+    }
+  }
+
+  return Array.from(fieldStats.entries()).map(([field, info]) => {
+    const types = Array.from(info.typeCounts.entries())
+      .map(([type, count]) => ({
+        type,
+        count,
+        percentage: Math.round((count / docs.length) * 100),
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      field,
+      presentCount: info.presentCount,
+      presencePercent: Math.round((info.presentCount / docs.length) * 100),
+      types,
+      sampleValues: Array.from(info.samples),
+    };
+  });
+}
+
+function utf8ByteLength(str: string): number {
+  try {
+    return new TextEncoder().encode(str).length;
+  } catch {
+    return str.length * 2;
+  }
+}
+
+const COLLECTION_META: Array<{
+  key: keyof Pick<
+    LocalDatabaseSchema,
+    | 'profiles'
+    | 'user_roles'
+    | 'sessions'
+    | 'categories'
+    | 'listings'
+    | 'listing_images'
+    | 'requests'
+    | 'conversations'
+    | 'conversation_participants'
+    | 'messages'
+    | 'saved_listings'
+    | 'reviews'
+    | 'notifications'
+    | 'reports'
+    | 'search_history'
+  >;
+  description: string;
+  logicalKeys: string[];
+}> = [
+  { key: 'profiles', description: 'Student & admin user accounts stored on-device', logicalKeys: ['id (PK)', 'email (Unique)'] },
+  { key: 'user_roles', description: 'Role assignments (STUDENT / ADMIN) per user', logicalKeys: ['id (PK)', 'user_id (FK)'] },
+  { key: 'sessions', description: 'Active local authentication sessions', logicalKeys: ['id (PK)', 'user_id (FK)'] },
+  { key: 'categories', description: 'Campus marketplace resource categories & SDG tags', logicalKeys: ['id (PK)', 'slug (Unique)'] },
+  { key: 'listings', description: 'Academic resource listings (Buy/Sell/Rent/Borrow/Exchange/Donate)', logicalKeys: ['id (PK)', 'owner_id (FK)', 'category_id (FK)'] },
+  { key: 'listing_images', description: 'Product gallery image URLs ordered per listing', logicalKeys: ['id (PK)', 'listing_id (FK)'] },
+  { key: 'requests', description: 'Buy, borrow, rent, donate, and Swap Instead of Buy workflows', logicalKeys: ['id (PK)', 'listing_id (FK)', 'requester_id (FK)', 'owner_id (FK)'] },
+  { key: 'conversations', description: 'Direct student-to-student messaging threads', logicalKeys: ['id (PK)', 'listing_id (FK)'] },
+  { key: 'conversation_participants', description: 'Thread membership and read timestamps', logicalKeys: ['id (PK)', 'conversation_id (FK)', 'user_id (FK)'] },
+  { key: 'messages', description: 'Individual chat messages exchanged between students', logicalKeys: ['id (PK)', 'conversation_id (FK)', 'sender_id (FK)'] },
+  { key: 'saved_listings', description: 'Bookmarked campus resources per student', logicalKeys: ['id (PK)', 'user_id (FK)', 'listing_id (FK)'] },
+  { key: 'reviews', description: 'Peer ratings and feedback after completed exchanges', logicalKeys: ['id (PK)', 'request_id (FK)', 'reviewee_id (FK)'] },
+  { key: 'notifications', description: 'In-app alerts for requests, swaps, chat, and moderation', logicalKeys: ['id (PK)', 'user_id (FK)'] },
+  { key: 'reports', description: 'Moderation reports submitted by campus members', logicalKeys: ['id (PK)', 'listing_id (FK)', 'reporter_id (FK)'] },
+  { key: 'search_history', description: 'Recent natural-language and keyword search queries', logicalKeys: ['id (PK)', 'user_id (FK)'] },
+];
+
+export async function getLocalDatabaseInspectorSnapshot(): Promise<LocalDatabaseInspectorSnapshot> {
+  const db = await getLocalDb();
+  const collections: InspectorCollectionSnapshot[] = [];
+  let totalDocuments = 0;
+
+  for (const meta of COLLECTION_META) {
+    const rawRows = (db[meta.key] ?? []) as unknown as Array<Record<string, unknown>>;
+    const sanitizedDocs = rawRows.map((row) => sanitizeRowForInspector(meta.key, row));
+    const serialized = JSON.stringify(sanitizedDocs);
+    const estimatedBytes = utf8ByteLength(serialized);
+    totalDocuments += sanitizedDocs.length;
+
+    collections.push({
+      name: meta.key,
+      description: meta.description,
+      documentCount: sanitizedDocs.length,
+      estimatedBytes,
+      avgDocumentBytes: sanitizedDocs.length > 0 ? Math.round(estimatedBytes / sanitizedDocs.length) : 0,
+      logicalKeys: meta.logicalKeys,
+      schemaFields: deriveCollectionSchema(sanitizedDocs),
+      documents: sanitizedDocs,
+    });
+  }
+
+  let localStorageBackupBytes: number | null = null;
+  try {
+    const rawLs = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_BACKUP_KEY) : null;
+    if (rawLs !== null) {
+      localStorageBackupBytes = utf8ByteLength(rawLs);
+    }
+  } catch {
+    localStorageBackupBytes = null;
+  }
+
+  const estimatedTotalBytes = collections.reduce((sum, c) => sum + c.estimatedBytes, 0);
+
+  return {
+    databaseName: IDB_NAME,
+    storageEngine: 'Browser IndexedDB + localStorage Backup (On-Device Local DB)',
+    objectStore: IDB_STORE,
+    storageKey: IDB_KEY,
+    backupStorageKey: LS_BACKUP_KEY,
+    schemaVersion: db.version,
+    indexedDbAvailable: typeof indexedDB !== 'undefined',
+    localStorageBackupBytes,
+    estimatedTotalBytes,
+    totalCollections: collections.length,
+    totalDocuments,
+    readOnly: true,
+    inspectedAt: new Date().toISOString(),
+    counters: { ...db.counters },
+    collections,
+  };
 }
